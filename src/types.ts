@@ -1,0 +1,218 @@
+// src/types.ts
+
+// --- BASE TYPES ---
+export interface FileNode {
+    name: string;
+    type: 'file' | 'folder';
+    path: string;
+    children?: FileNode[];
+    file?: File;
+    isOffline?: boolean;
+}
+
+// --- NOVA ESTRUTURA PARA A BIBLIOTECA DE MÚSICAS ---
+export type MusicSubcategories = { [subcategory: string]: FileNode[] };
+
+export type LibraryTree = {
+    [key: string]: FileNode[] | MusicSubcategories; // Permite que uma categoria seja uma lista ou um objeto de subcategorias
+};
+
+export interface AudioMetadata {
+    artist: string | null;
+    album: string | null;
+    title: string;
+}
+// ... (o resto do seu arquivo types.ts continua exatamente igual abaixo)
+// --- APP UI TYPES ---
+export type LayoutMode = 'default' | 'playlist-focus' | 'live-focus' | 'minimal-playlist' | 'minimal-library';
+
+// --- PLAYLIST TYPES ---
+export interface PlaylistItem {
+    id: string;
+    name: string;
+    duration: number;
+    formattedDuration: string;
+    file?: File; // Optional for placeholders
+    path: string;
+    type: 'music' | 'vignette' | 'event_placeholder' | 'commercial' | 'bloco_comercial_placeholder';
+    isResolving?: boolean;
+    event?: SchedulerEvent;
+    runTime?: Date;
+    transient?: boolean;
+    isOffline?: boolean;
+    artist?: string | null;
+    album?: string | null;
+    isDuplicate?: boolean; // Added to mark duplicates without using playedTracks
+    // For Teaser Snippets
+    isSnippet?: boolean;
+    snippetStartTime?: number;
+    snippetPlayDuration?: number;
+    snippetCrossfadeDuration?: number;
+    // For Live Streams
+    isStream?: boolean;
+    sourceFolderPath?: string;
+}
+
+// --- CARTWALL TYPES ---
+export interface CartPadType {
+    num: number;
+    key: string;
+    name: string;
+    file: File | null;
+    path: string | null;
+    isPlaying: boolean;
+    totalDuration: number;
+    currentTime: number;
+    color: string;
+    isOffline?: boolean;
+}
+
+// --- SCHEDULER TYPES ---
+export type EventAction = 'hora_certa' | 'musica_aleatoria' | 'tocar_audio_selecionado' | 'temperatura' | 'carregar_playlist' | 'voz_brasil' | 'bloco_comercial' | 'tocar_teaser_salvo';
+export type EventBehavior = 'interrupt' | 'wait';
+
+export interface BaseSchedulerEvent {
+    id: string;
+    name:string;
+    time: string; // HH:MM
+    days: number[];
+    action: EventAction;
+    behavior: EventBehavior;
+    enabled: boolean;
+    repeatInterval?: number; // In minutes
+    repeatUntil?: string; // HH:MM
+}
+
+export interface MusicaAleatoriaEvent extends BaseSchedulerEvent {
+    action: 'musica_aleatoria';
+    folderPath: string;
+}
+
+export interface TocarAudioSelecionadoEvent extends BaseSchedulerEvent {
+    action: 'tocar_audio_selecionado';
+    filePath: string;
+}
+
+export interface CarregarPlaylistEvent extends BaseSchedulerEvent {
+    action: 'carregar_playlist';
+    playlistName: string; // The name of the file
+    playlistContent: string; // The actual JSON content of the playlist file
+    loadBehavior: 'clear' | 'append';
+}
+
+export interface BlocoComercialEvent extends BaseSchedulerEvent {
+    action: 'bloco_comercial';
+    playlistName: string;
+    playlistContent: string;
+}
+
+export interface TocarTeaserSalvoEvent extends BaseSchedulerEvent {
+    action: 'tocar_teaser_salvo';
+    teaserName: string;
+    teaserContent: string; // JSON string of TeaserConfig
+}
+
+export interface OtherEvents extends BaseSchedulerEvent {
+    action: 'hora_certa' | 'temperatura' | 'voz_brasil';
+}
+
+export type SchedulerEvent = MusicaAleatoriaEvent | TocarAudioSelecionadoEvent | CarregarPlaylistEvent | BlocoComercialEvent | TocarTeaserSalvoEvent | OtherEvents;
+
+// --- ENCODER TYPES ---
+export type ServerType = 'shoutcast1' | 'shoutcast2' | 'icecast2';
+export type EncoderCodec = 'mp3'; // For now
+export type EncoderChannels = 'stereo' | 'mono';
+
+export interface Encoder {
+    id: string;
+    name: string;
+    enabled: boolean;
+    status: 'inactive' | 'connecting' | 'active' | 'error';
+    statusMessage: string;
+    
+    // Connection
+    serverType: ServerType;
+    address: string;
+    port: number;
+    mountOrSid: string;
+    password?: string;
+    
+    // Format
+    codec: EncoderCodec;
+    bitrate: number; // in kbps
+    sampleRate: number; // in Hz
+    channels: EncoderChannels;
+    
+    // Station Info
+    stationName?: string;
+    stationDescription?: string;
+    stationGenre?: string;
+    stationUrl?: string;
+}
+
+// --- FADE SETTINGS ---
+export interface FadeSettings {
+    enabled: boolean;
+    overlap: number; // seconds
+    fadeOut: number; // seconds
+    minDuration: number; // seconds
+}
+
+// --- TEASER CONFIG ---
+export interface TeaserConfig {
+    openingVignettePath: string | null;
+    closingVignettePath: string | null;
+    lookAheadCount: number;
+    snippetCount: number;
+    snippetDuration: number;
+    minTrackDuration: number;
+    maxTrackDuration: number;
+    crossfadeDuration: number;
+}
+
+// --- CONFIRMATION MODAL ---
+export interface ConfirmationState {
+    title: string;
+    message: string;
+    onConfirm: () => void;
+    onCancel?: () => void;
+    isAlert?: boolean;
+    confirmText?: string;
+    cancelText?: string;
+    confirmButtonClass?: string;
+}
+
+// --- CONTEXT MENU ---
+export interface ContextMenuState {
+    x: number;
+    y: number;
+    actions: { id: string, label: string, icon: string, type?: 'destructive' }[];
+    target: any;
+}
+
+// --- TICKER ---
+export interface TickerModule {
+    id: 'onAir' | 'upNext' | 'weather' | 'rss' | 'currencies';
+    label: string;
+    enabled: boolean;
+}
+
+export interface TickerItem {
+    label: string;
+    value: string;
+}
+
+// --- REPETITION RULES ---
+export interface RepetitionRules {
+    enabled: boolean;
+    repeatArtistEnabled: boolean;
+    repeatArtistMinutes: number;
+    repeatTrackEnabled: boolean;
+    repeatTrackMinutes: number;
+    repeatAlbumEnabled: boolean;
+    repeatAlbumMinutes: number;
+    compareAlbumsSameArtistOnly: boolean;
+}
+
+// --- CORREÇÃO DE SINTAXE E MUDANÇA PARA LAMEJS GLOBAL ---
+declare const lamejs: any;

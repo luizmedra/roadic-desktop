@@ -1,0 +1,58 @@
+{
+  "name": "roadic-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A web-based radio automation software for managing playlists, events, and live broadcasting.",
+  "main": "electron.js",
+  "type": "module",
+  "author": "ROADIC",
+  "scripts": {
+    "vite-dev": "vite --port 5173 --strictPort",
+    "start-electron": "wait-on tcp:5173 && node ./node_modules/electron/cli.js .",
+    "dev": "concurrently \"npm:vite-dev\" \"npm:start-electron\"",
+    "build": "vite build && electron-builder",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "idb": "^8.0.0",
+    "lamejs": "^1.2.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "concurrently": "^8.2.2",
+    "electron": "^31.3.0",
+    "electron-builder": "^24.13.3",
+    "vite": "^5.4.8",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "com.roadic.automation",
+    "productName": "ROADIC Automation",
+    "files": [
+      "dist/**/*",
+      "electron.js",
+      "package.json"
+    ],
+    "directories": {
+      "buildResources": "build"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "runAfterFinish": true
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  }
+}

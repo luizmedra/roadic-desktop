@@ -1,0 +1,420 @@
+// src/utils.ts
+import { FileNode, LibraryTree, AudioMetadata, PlaylistItem, RepetitionRules } from './types';
+
+/* ================================
+ * CONSTANTES
+ * ================================ */
+export const AUDIO_EXTENSIONS = [
+  'mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus', 'aif', 'aiff'
+];
+
+export const CARTWALL_KEYS = [
+  '1','2','3','4',
+  'Q','W','E','R',
+  'A','S','D','F',
+  'Z','X','C','V'
+];
+
+export const CARTWALL_COLORS = [
+  '#314d6f', '#5e3c58', '#6b5033', '#32584a',
+  '#5c3f6f', '#316f6d', '#6f5a31', '#6f3143',
+  '#4a316f', '#316f40', '#6f6c31', '#6f315f',
+  '#31546f', '#6f3144', '#316f5e', '#6f5031'
+];
+
+export const VOZ_DO_BRASIL_STREAM_URL =
+  'https://agenciabrasil.ebc.com.br/radioagencia-nacional/transmissoes/aovivo/voz_brasil.mp3';
+export const VOZ_DO_BRASIL_DURATION_SECONDS = 3600;
+
+export const DEFAULT_FADE_IN = 1.5;
+export const DEFAULT_FADE_OUT = 2.5;
+
+export const FOLDER_CATEGORIES = [
+  'Músicas', 'Vinhetas Gerais', 'Vinhetas de Passagem', 'Vinhetas Curtas',
+  'Jingles', 'Hora Certa', 'Temperatura', 'Spots Comerciais',
+  'Áudios de Terceiros', 'Outros'
+];
+
+export const VIGNETTE_CATEGORIES = [
+  'Vinhetas Gerais', 'Vinhetas de Passagem', 'Vinhetas Curtas', 'Jingles'
+];
+
+/* ================================
+ * HELPERS BÁSICOS
+ * ================================ */
+export const normPath = (p: string | undefined | null): string =>
+  (p ?? '').replace(/\\/g, '/').toLowerCase().trim();
+
+export const buildPath = (parent: string, child: string) =>
+  `${parent.replace(/\/+$/,'')}/${child.replace(/^\/+/, '')}`;
+
+export const getTitleFromFileName = (name: string): string => {
+    const SEP = '___SEPARATOR___';
+    return name
+      .replace(/\.[^/.]+$/, '')    // remove a extensão
+      .replace(/\s+-\s+/g, SEP) // protege o separador " - "
+      .replace(/[_\-]+/g, ' ')   // substitui outros hifens e underlines
+      .replace(SEP, ' - ')       // restaura o separador
+      .replace(/\s+/g, ' ')       // remove espaços múltiplos
+      .trim();
+};
+
+export const formatDuration = (seconds: number): string => {
+  if (isNaN(seconds) || seconds < 0) return '00:00';
+  if (!isFinite(seconds)) return 'STREAM';
+  const s = Math.floor(seconds);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m < 10 ? '0' : ''}${m}:${r < 10 ? '0' : ''}${r}`;
+};
+
+export const getAudioDuration = (file: File): Promise<number> =>
+  new Promise((resolve) => {
+    try {
+      const url = URL.createObjectURL(file);
+      const audio = new Audio();
+      const cleanup = () => { URL.revokeObjectURL(url); audio.src = ''; };
+      audio.preload = 'metadata';
+      audio.onloadedmetadata = () => { resolve(isFinite(audio.duration) ? audio.duration : 0); cleanup(); };
+      audio.onerror = () => { resolve(0); cleanup(); };
+      audio.src = url;
+    } catch {
+      resolve(0);
+    }
+  });
+
+export const flattenFolder = (node: FileNode): FileNode[] => {
+  if (node.type === 'file') return [node];
+  let files: FileNode[] = [];
+  if (node.children) for (const c of node.children) files = files.concat(flattenFolder(c));
+  return files;
+};
+
+/* ================================
+ * BUSCA NA ÁRVORE
+ * ================================ */
+const traversePath = (pathParts: string[], startingNodes: FileNode[]): FileNode | null => {
+  if (!pathParts || pathParts.length === 0 || !startingNodes) return null;
+  
+  let currentNode: FileNode | undefined = startingNodes.find(node => normPath(node.name) === normPath(pathParts[0]));
+  if (!currentNode) return null;
+
+  for (let i = 1; i < pathParts.length; i++) {
+    const segment = pathParts[i];
+    if (currentNode?.type !== 'folder' || !currentNode.children) {
+      currentNode = undefined;
+      break;
+    }
+    currentNode = currentNode.children.find(child => normPath(child.name) === normPath(segment));
+    if (!currentNode) break;
+  }
+  return currentNode || null;
+};
+
+
+export const findNodeByPath = (path: string, libraryTree: LibraryTree): FileNode | null => {
+  const nPath = normPath(path);
+  if (!nPath) return null;
+  const parts = nPath.split('/').filter(Boolean);
+  if (parts.length === 0) return null;
+  
+  for (const catKey of Object.keys(libraryTree)) {
+    const nodes = libraryTree[catKey];
+    if (nodes) {
+        const result = traversePath(parts, nodes);
+        if (result) return result;
+    }
+  }
+
+  return null;
+};
+
+
+// Helpers “flexíveis” para o agendador
+export const basename = (p: string) => {
+  const clean = (p ?? '').replace(/\\/g, '/');
+  const name = clean.split('/').pop() || '';
+  return { withExt: name.toLowerCase(), noExt: name.toLowerCase().replace(/\.[^.]+$/, '') };
+};
+
+export const stripRootFolder = (p: string) => {
+  const clean = (p ?? '').replace(/\\/g, '/');
+  const parts = clean.split('/').filter(Boolean);
+  return parts.length > 1 ? parts.slice(1).join('/') : clean;
+};
+
+export const findNodeByFilename = (
+  filenameOrBase: string,
+  libraryTree: LibraryTree,
+  categoryHint?: string
+): FileNode | null => {
+  const needle = basename(filenameOrBase);
+  const cats = Object.keys(libraryTree).filter(k =>
+    categoryHint ? normPath(k).includes(normPath(categoryHint)) : true
+  );
+
+  for (const cat of cats) {
+    for (const root of libraryTree[cat] || []) {
+      const stack: FileNode[] = [root];
+      while (stack.length) {
+        const n = stack.pop()!;
+        if (n.type === 'file') {
+          const base = basename(n.name);
+          if (base.withExt === needle.withExt || base.noExt === needle.noExt) return n;
+        } else if (n.children) {
+          stack.push(...n.children);
+        }
+      }
+    }
+  }
+  return null;
+};
+
+/** Tenta por path exato, depois sem raiz, depois por nome (com pista de categoria). */
+export const findNodeByPathOrLoose = (
+  path: string,
+  name: string | undefined,
+  libraryTree: LibraryTree
+): FileNode | null => {
+  let node = findNodeByPath(path, libraryTree);
+  if (!node) node = findNodeByPath(stripRootFolder(path), libraryTree);
+  if (!node && name) {
+    const hint = (path || '').split('/').filter(Boolean)[0]; // 1ª pasta como dica
+    node = findNodeByFilename(name, libraryTree, hint);
+  }
+  return node;
+};
+
+/* ================================
+ * METADATA BÁSICA
+ * ================================ */
+export const readBasicAudioMetadata = async (_file: File): Promise<AudioMetadata> => {
+  return { title: '', album: '', artist: null } as unknown as AudioMetadata;
+};
+
+export const getArtistsFromString = (artistString: string | null | undefined): string[] => {
+  if (!artistString) return [];
+  const cleaned = (artistString ?? '')
+    .replace(/\s+feat\.?\s+/gi, ', ')
+    .replace(/\s+ft\.?\s+/gi,   ', ')
+    .replace(/\s+&\s+/gi,       ', ')
+    .replace(/\s+\be\b\s+/gi,       ', ') // FIX: Use word boundary to only match standalone "e"
+    .replace(/\s+com\s+/gi,     ', ')
+    .replace(/\s+vs\.?\s+/gi,   ', ');
+  return cleaned.split(',').map(s => s.trim()).filter(Boolean);
+};
+
+export const extractMetadataFromPath = (relativePath: string, fileName: string) => {
+    const cleanFileNameNoExt = fileName.replace(/\.[^/.]+$/, '');
+    const parts = (relativePath || '').split('/').filter(Boolean);
+    let artist: string | null = null;
+    let album: string | null = null;
+    let titleForCompare: string;
+
+    // Use a regex that looks for space, any dash type (hyphen, en-dash, em-dash), and space.
+    const separatorMatch = cleanFileNameNoExt.match(/\s+[-–—]\s+/);
+
+    if (separatorMatch && separatorMatch.index !== undefined) {
+        const splitPoint = separatorMatch.index;
+        // Artist is everything before the first valid separator. Trim it.
+        artist = cleanFileNameNoExt.substring(0, splitPoint).trim();
+        
+        // The rest is the title part.
+        const rawTitle = cleanFileNameNoExt.substring(splitPoint + separatorMatch[0].length);
+        // Clean up the title part for display/comparison.
+        const cleanTitle = rawTitle.replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim();
+        
+        // Reconstruct the full string for compatibility with other functions that expect "Artist - Title".
+        titleForCompare = `${artist} - ${cleanTitle}`;
+    } else {
+        // No separator found, the whole thing is the title.
+        artist = null; // We can't know the artist for sure.
+        titleForCompare = cleanFileNameNoExt.replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    // Guess album from the immediate parent folder.
+    if (parts.length >= 2) {
+        album = parts[parts.length - 2];
+    }
+
+    return { artist, album, title: titleForCompare };
+};
+
+/* ================================
+ * ÁRVORE (FILE SYSTEM ACCESS API)
+ * ================================ */
+export const buildTreeFromHandle = async (
+    dirHandle: FileSystemDirectoryHandle
+): Promise<{ rootNode: FileNode, filesMap: Map<string, File> }> => {
+    
+    const filesMap = new Map<string, File>();
+
+    const processContents = async (
+        handle: FileSystemDirectoryHandle,
+        currentPath: string
+    ): Promise<FileNode[]> => {
+        const nodes: FileNode[] = [];
+        for await (const entry of handle.values()) {
+            const path = `${currentPath}/${entry.name}`;
+            if (entry.kind === 'directory') {
+                // FIX: Cast FileSystemHandle to FileSystemDirectoryHandle for recursive call
+                const children = await processContents(entry as FileSystemDirectoryHandle, path);
+                nodes.push({ name: entry.name, type: 'folder', path, children });
+            } else if (entry.kind === 'file') {
+                const ext = entry.name.split('.').pop()?.toLowerCase() || '';
+                if (AUDIO_EXTENSIONS.includes(ext)) {
+                    // FIX: Cast FileSystemHandle to FileSystemFileHandle to access getFile method
+                    const file = await (entry as FileSystemFileHandle).getFile();
+                    nodes.push({ name: entry.name, type: 'file', path, file });
+                    filesMap.set(normPath(path), file);
+                }
+            }
+        }
+
+        nodes.sort((a, b) => {
+            return a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' });
+        });
+
+        return nodes;
+    };
+    
+    const children = await processContents(dirHandle, dirHandle.name);
+
+    const rootNode: FileNode = {
+        name: dirHandle.name,
+        type: 'folder',
+        path: dirHandle.name,
+        children: children,
+    };
+
+    return { rootNode, filesMap };
+};
+
+
+/* ================================
+ * MERGE
+ * ================================ */
+export const mergeNodes = (
+  existing: readonly FileNode[],
+  adding: readonly FileNode[]
+): { mergedNodes: FileNode[]; conflicts: string[] } => {
+  const conflicts: string[] = [];
+  const newNodes = [...existing];
+  const existingNames = new Map(existing.map(n => [normPath(n.name), n]));
+
+  adding.forEach(newNode => {
+    const existingNode = existingNames.get(normPath(newNode.name));
+
+    if (existingNode && existingNode.type === newNode.type) {
+      if (existingNode.type === 'folder' && newNode.children) {
+        const sub = mergeNodes(existingNode.children || [], newNode.children);
+        existingNode.children = sub.mergedNodes;
+        conflicts.push(...sub.conflicts);
+      } else {
+        conflicts.push(newNode.name);
+      }
+    } else if (!existingNode) {
+      newNodes.push(newNode);
+      existingNames.set(normPath(newNode.name), newNode);
+    } else {
+      conflicts.push(newNode.name + ' (conflict: file/folder name clash)');
+    }
+  });
+
+  newNodes.sort((a, b) => {
+    return a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' });
+  });
+
+  return { mergedNodes: newNodes as FileNode[], conflicts };
+};
+
+/* ================================
+ * REPETITION RULES
+ * ================================ */
+export const checkRepetitionRules = (
+    candidate: { artist?: string | null; album?: string | null; name: string; type: string },
+    playlist: PlaylistItem[],
+    rules: RepetitionRules
+): { violation: 'artist' | 'track' | 'album' | null; detail: string } => {
+    if (!rules.enabled || candidate.type !== 'music') {
+        return { violation: null, detail: '' };
+    }
+
+    const history: { artist?: string | null; album?: string | null; title: string; duration: number, cumulativeDuration: number }[] = [];
+    let cumulativeDuration = 0;
+    for (const item of playlist) {
+        if (item.type === 'music' && !item.isSnippet) { // Rules don't apply to snippets
+            cumulativeDuration += item.duration;
+            history.push({ 
+                artist: item.artist, 
+                album: item.album, 
+                title: getTitleFromFileName(item.name), 
+                duration: item.duration, 
+                cumulativeDuration 
+            });
+        }
+    }
+
+    const candidateTitle = getTitleFromFileName(candidate.name).trim().toLowerCase();
+    const candidateAlbum = candidate.album?.trim().toLowerCase();
+    const candidateArtists = getArtistsFromString(candidate.artist);
+    
+    const currentPlaylistDuration = cumulativeDuration;
+
+    for (let i = history.length - 1; i >= 0; i--) {
+        const pastTrack = history[i];
+        const timeSincePlayed = currentPlaylistDuration - (pastTrack.cumulativeDuration - pastTrack.duration); // Time from the start of the past track
+
+        // Artist check
+        if (rules.repeatArtistEnabled && candidateArtists.length > 0 && pastTrack.artist) {
+            const pastArtists = getArtistsFromString(pastTrack.artist);
+            const commonArtist = candidateArtists.find(cArtist => pastArtists.includes(cArtist));
+            if (commonArtist && timeSincePlayed < rules.repeatArtistMinutes * 60) {
+                return { violation: 'artist', detail: commonArtist };
+            }
+        }
+        
+        // Track check
+        if (rules.repeatTrackEnabled && candidateTitle === pastTrack.title.trim().toLowerCase()) {
+            if (timeSincePlayed < rules.repeatTrackMinutes * 60) {
+                return { violation: 'track', detail: candidate.name };
+            }
+        }
+
+        // Album check
+        if (rules.repeatAlbumEnabled && candidateAlbum && pastTrack.album?.trim().toLowerCase() === candidateAlbum) {
+            const pastArtist = pastTrack.artist?.trim().toLowerCase();
+            const candidateArtist = candidate.artist?.trim().toLowerCase();
+            const albumsMatchDueToArtist = rules.compareAlbumsSameArtistOnly ? (candidateArtist && pastArtist === candidateArtist) : true;
+
+            if (albumsMatchDueToArtist && (timeSincePlayed < rules.repeatAlbumMinutes * 60)) {
+                return { violation: 'album', detail: candidate.album || '' };
+            }
+        }
+    }
+
+    return { violation: null, detail: '' };
+};
+
+/* ================================
+ * OUTRAS CONVERSÕES E DB
+ * ================================ */
+export const stripFileObjects = (data: any): any => {
+    if (!data) return data;
+    const replacer = (key: string, value: any) => {
+        if (key === 'file' && value instanceof File) {
+            return undefined;
+        }
+        return value;
+    };
+    return JSON.parse(JSON.stringify(data, replacer));
+};
+
+export const libraryTreeToArray = (tree: LibraryTree): FileNode[] => {
+  const arr: FileNode[] = [];
+  for (const cat of Object.keys(tree)) {
+    const nodes = tree[cat] || [];
+    arr.push(...nodes);
+  }
+  return arr;
+};

@@ -1,0 +1,9 @@
+{
+  "name": "Roadic Desktop - 11-09 - 15-40 - Ajuste Limpar Pad",
+  "description": "A web-based radio automation software for managing playlists, events, and live broadcasting.",
+  "requestFramePermissions": [
+    "geolocation",
+    "microphone"
+  ],
+  "prompt": ""
+}
