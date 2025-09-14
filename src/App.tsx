@@ -1,7 +1,7 @@
 // FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode } from './types';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories } from './types';
 import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URL, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
@@ -853,7 +853,15 @@ const App = () => {
             };
             
             const categoryName = schedulerEvent.action === 'hora_certa' ? 'Hora Certa' : 'Temperatura';
-            const allFilesInCategory = (libraryTree[categoryName] || [])
+            // FIX: Correctly handle library structure with potential subcategories.
+            const categoryContent = libraryTree[categoryName];
+            const allNodesInCategory = categoryContent
+                ? Array.isArray(categoryContent)
+                    ? categoryContent
+                    : Object.values(categoryContent).flat()
+                : [];
+
+            const allFilesInCategory = allNodesInCategory
                 .flatMap(node => flattenFolder(node))
                 .filter(f => f.type === 'file' && f.file);
 
@@ -1511,6 +1519,7 @@ const App = () => {
             onConfirm: () => {
                 handleStop();
                 setPlaylist([]);
+                db.setVal('playlist', 'currentPlaylist', []); // Explicitly save empty array
                 setConfirmation(null);
             },
             confirmButtonClass: 'btn-confirm-delete'
@@ -1529,6 +1538,7 @@ const App = () => {
             : -1;
 
         setPlaylist(newPlaylist);
+        db.setVal('playlist', 'currentPlaylist', stripFileObjects(newPlaylist)); // Explicitly save
         setCurrentTrackIndex(newCurrentTrackIndex);
     }, [playlist, currentTrackIndex, playedTracks]);
 
@@ -2060,7 +2070,9 @@ const App = () => {
     const findCategoryForPath = (path: string): string | null => {
         const normalizedPath = normPath(path);
         for (const [category, rootNodes] of Object.entries(libraryTree)) {
-            for (const rootNode of rootNodes) {
+            // FIX: Handle both FileNode[] and MusicSubcategories
+            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes).flat();
+            for (const rootNode of nodesToCheck) {
                 if (normalizedPath.startsWith(normPath(rootNode.path))) {
                     return category;
                 }
@@ -2517,16 +2529,6 @@ const App = () => {
             }} />}
             {isTickerOptionsModalOpen && <TickerOptionsModal isOpen={isTickerOptionsModalOpen} onClose={() => setIsTickerOptionsModalOpen(false)} modules={tickerModules} onModulesChange={setTickerModules} />}
             {isRepetitionRulesModalOpen && <RepetitionRulesModal isOpen={isRepetitionRulesModalOpen} onClose={() => setIsRepetitionRulesModalOpen(false)} rules={repetitionRules} onSave={setRepetitionRules} />}
-                {/* --- COLE ESTE BLOCO DE CÓDIGO JUNTO COM OS OUTROS MODAIS --- */}
-{isTransmissaoModalOpen && <TransmissaoModal 
-    isOpen={isTransmissaoModalOpen} 
-    onClose={() => setIsTransmissaoModalOpen(false)} 
-    encoders={encoders} 
-    setEncoders={setEncoders} 
-    analyserNodeRef={masterAnalyserNodeRef}
-    setConfirmation={setConfirmation}
-    ensureAudioContext={ensureAudioContext}
-/>}
         </div>
     );
 }

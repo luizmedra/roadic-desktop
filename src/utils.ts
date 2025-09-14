@@ -1,5 +1,5 @@
 // src/utils.ts
-import { FileNode, LibraryTree, AudioMetadata, PlaylistItem, RepetitionRules } from './types';
+import { FileNode, LibraryTree, AudioMetadata, PlaylistItem, RepetitionRules, MusicSubcategories } from './types';
 
 /* ================================
  * CONSTANTES
@@ -119,10 +119,18 @@ export const findNodeByPath = (path: string, libraryTree: LibraryTree): FileNode
   if (parts.length === 0) return null;
   
   for (const catKey of Object.keys(libraryTree)) {
-    const nodes = libraryTree[catKey];
-    if (nodes) {
-        const result = traversePath(parts, nodes);
-        if (result) return result;
+    const categoryContent = libraryTree[catKey];
+    if (categoryContent) {
+        // FIX: Handle both FileNode[] and MusicSubcategories
+        if (Array.isArray(categoryContent)) {
+            const result = traversePath(parts, categoryContent);
+            if (result) return result;
+        } else {
+            for (const subNodes of Object.values(categoryContent)) {
+                const result = traversePath(parts, subNodes);
+                if (result) return result;
+            }
+        }
     }
   }
 
@@ -154,7 +162,15 @@ export const findNodeByFilename = (
   );
 
   for (const cat of cats) {
-    for (const root of libraryTree[cat] || []) {
+    // FIX: Handle both FileNode[] and MusicSubcategories by collecting all nodes first.
+    const categoryContent = libraryTree[cat];
+    if (!categoryContent) continue;
+    
+    const rootNodes = Array.isArray(categoryContent)
+        ? categoryContent
+        : Object.values(categoryContent).flat();
+
+    for (const root of rootNodes) {
       const stack: FileNode[] = [root];
       while (stack.length) {
         const n = stack.pop()!;
@@ -414,7 +430,12 @@ export const libraryTreeToArray = (tree: LibraryTree): FileNode[] => {
   const arr: FileNode[] = [];
   for (const cat of Object.keys(tree)) {
     const nodes = tree[cat] || [];
-    arr.push(...nodes);
+    // FIX: Handle MusicSubcategories by flattening its values
+    if (Array.isArray(nodes)) {
+        arr.push(...nodes);
+    } else {
+        arr.push(...Object.values(nodes).flat());
+    }
   }
   return arr;
 };

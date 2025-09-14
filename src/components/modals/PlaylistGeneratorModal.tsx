@@ -21,8 +21,22 @@ const FolderSelector = ({
 }) => {
     const [currentSelection, setCurrentSelection] = useState<string[]>(selectedPaths);
 
+    // FIX: Correctly find all folders, including nested ones, from the library tree.
     const allFolders = useMemo(() => {
-        return Object.values(libraryTree).flat().filter(node => node.type === 'folder');
+        const folders: FileNode[] = [];
+        const traverse = (node: FileNode) => {
+            if (node.type === 'folder') {
+                folders.push(node);
+                if (node.children) {
+                    node.children.forEach(traverse);
+                }
+            }
+        };
+        Object.values(libraryTree).forEach(categoryContent => {
+            const nodes = Array.isArray(categoryContent) ? categoryContent : Object.values(categoryContent).flat();
+            nodes.forEach(traverse);
+        });
+        return folders;
     }, [libraryTree]);
 
     const handleToggle = (path: string) => {

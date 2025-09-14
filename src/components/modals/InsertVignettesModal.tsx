@@ -21,7 +21,10 @@ export const InsertVignettesModal = ({
 
     const vignetteFolders = Object.entries(libraryTree)
         .filter(([category]) => VIGNETTE_CATEGORIES.includes(category))
-        .flatMap(([, nodes]) => nodes.filter(node => node.type === 'folder'));
+        .flatMap(([, content]) => {
+            const nodes = Array.isArray(content) ? content : Object.values(content).flat();
+            return nodes.filter(node => node.type === 'folder');
+        });
 
     if (!isOpen) return null;
     

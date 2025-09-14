@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { FileNode, LibraryTree } from '../types';
+import { FileNode, LibraryTree, MusicSubcategories } from '../types';
 import { Icon } from './Icon';
 
 const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: { 
@@ -29,39 +29,35 @@ const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: 
             </li>
         );
     }
-
-    if (node.isOffline) {
-        return (
-            <li className={`${itemClass} folder-item`}>
-                <details>
-                    <summary
-                        onClick={(e) => { e.preventDefault(); onRequestPermission(node); }}
-                        style={{ cursor: 'pointer' }}
-                        title="Clique para solicitar permissão de acesso"
-                    >
-                        <Icon name="folder_off" />
-                        <span>{node.name}</span>
-                        <span style={{ marginLeft: 'auto', color: 'var(--text-tertiary)', fontSize: '11px', fontStyle: 'italic' }}>Acesso necessário</span>
-                        <Icon name="lock_open" style={{ fontSize: '16px', marginLeft: '4px' }}/>
-                    </summary>
-                </details>
-            </li>
-        );
-    }
-
+    
+    // Unified folder rendering logic
     return (
         <li className={`${itemClass} folder-item`}>
-            <details onToggle={(e) => setIsOpen((e.currentTarget as HTMLDetailsElement).open)}>
-                <summary draggable={!node.isOffline} onDragStart={handleDragStart} onContextMenu={(e) => onContextMenu(e, node)}>
-                    <Icon name={isOpen ? "folder_open" : "folder"} />
+            <details open={isOpen} onToggle={(e) => setIsOpen((e.currentTarget as HTMLDetailsElement).open)}>
+                <summary
+                    draggable={!node.isOffline}
+                    onDragStart={handleDragStart}
+                    onContextMenu={(e) => onContextMenu(e, node)}
+                    onClick={node.isOffline ? (e) => {
+                        e.preventDefault(); // Prevent details toggling for offline items
+                        onRequestPermission(node);
+                    } : undefined}
+                    style={node.isOffline ? { cursor: 'pointer' } : {}}
+                    title={node.isOffline ? "Acesso negado. Clique para solicitar permissão." : node.name}
+                >
+                    <Icon name={node.isOffline ? "folder_off" : (isOpen ? "folder_open" : "folder")} />
                     <span>{node.name} <span className="item-count">({node.children?.length ?? 0})</span></span>
+                    {node.isOffline && <Icon name="lock" style={{ marginLeft: 'auto', fontSize: '16px', color: 'var(--accent-red)' }} />}
                 </summary>
-                <ul>
-                    {node.children && node.children.length > 0 
-                        ? node.children.map((childNode: any) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
-                        : <li className="empty-folder">Pasta vazia</li>
-                    }
-                </ul>
+                
+                {!node.isOffline && (
+                    <ul>
+                        {node.children && node.children.length > 0
+                            ? node.children.map((childNode: FileNode) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
+                            : <li className="empty-folder">Pasta vazia</li>
+                        }
+                    </ul>
+                )}
             </details>
         </li>
     );
@@ -69,13 +65,13 @@ const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: 
 
 export const Library = ({ 
     libraryTree, 
-    onOpenCategorySelector, // <-- ALTERAÇÃO 1: Renomeado de onOpenLibraryManager
+    onOpenCategorySelector,
     isLibraryConnected,
     onContextMenu,
     onRequestPermission,
 }: { 
     libraryTree: LibraryTree, 
-    onOpenCategorySelector: () => void, // <-- ALTERAÇÃO 2: Renomeado e ajustado
+    onOpenCategorySelector: () => void,
     isLibraryConnected: boolean,
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     onRequestPermission: (node: FileNode) => void,
@@ -107,10 +103,26 @@ export const Library = ({
         };
         
         for (const category in libraryTree) {
-            const nodes = libraryTree[category];
-            const filteredNodes = nodes.map(filterNode).filter((n): n is FileNode => n !== null);
-            if(filteredNodes.length > 0) {
-                newTree[category] = filteredNodes;
+            const categoryContent = libraryTree[category];
+            if (Array.isArray(categoryContent)) {
+                const filteredNodes = categoryContent.map(filterNode).filter((n): n is FileNode => n !== null);
+                if(filteredNodes.length > 0) {
+                    newTree[category] = filteredNodes;
+                }
+            } else {
+                const newSubcategories: MusicSubcategories = {};
+                let hasContent = false;
+                for (const subcategory in categoryContent) {
+                    const subcategoryNodes = categoryContent[subcategory];
+                    const filteredSubNodes = subcategoryNodes.map(filterNode).filter((n): n is FileNode => n !== null);
+                    if (filteredSubNodes.length > 0) {
+                        newSubcategories[subcategory] = filteredSubNodes;
+                        hasContent = true;
+                    }
+                }
+                if (hasContent) {
+                    newTree[category] = newSubcategories;
+                }
             }
         }
         
@@ -122,7 +134,6 @@ export const Library = ({
             <div>
                 <h2>Biblioteca</h2>
                 <div className="library-actions">
-                     {/* ALTERAÇÃO 3: Botão agora é para adicionar pasta e chama a nova função */}
                      <button className="btn-files" aria-label="Adicionar Pasta" onClick={onOpenCategorySelector}>
                         <Icon name="create_new_folder"/> Adicionar Pasta
                     </button>
@@ -153,14 +164,28 @@ export const Library = ({
                      <ul>
                         {Object.entries(filteredLibraryTree)
                             .sort(([catA], [catB]) => catA.localeCompare(catB))
-                            .map(([category, nodes]) => (
+                            .map(([category, content]) => (
                              <li key={category} className="library-category">
                                 <details open>
                                     <summary>
                                         <Icon name="topic" className="category-icon" /> {category}
                                     </summary>
                                     <ul>
-                                        {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)}
+                                        {Array.isArray(content)
+                                            ? content.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
+                                            : Object.entries(content)
+                                                .sort(([catA], [catB]) => catA.localeCompare(catB))
+                                                .map(([subcategory, nodes]) => (
+                                                <li key={subcategory} className="library-subcategory">
+                                                    <details open>
+                                                        <summary><Icon name="folder_special" /> {subcategory}</summary>
+                                                        <ul>
+                                                            {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)}
+                                                        </ul>
+                                                    </details>
+                                                </li>
+                                            ))
+                                        }
                                     </ul>
                                 </details>
                              </li>

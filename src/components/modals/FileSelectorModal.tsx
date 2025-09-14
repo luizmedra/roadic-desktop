@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FileNode, LibraryTree } from '../../types';
+import { FileNode, LibraryTree, MusicSubcategories } from '../../types';
 import { Icon } from '../Icon';
 
 const FileSelectorNode = ({ node, onSelectFile }: { node: FileNode; onSelectFile: (node: FileNode) => void; }) => {
@@ -58,7 +58,7 @@ export const FileSelectorModal = ({ isOpen, onClose, libraryTree, onSelectFile }
                          <ul className="file-selector-list">
                             {Object.entries(libraryTree)
                                 .sort(([catA], [catB]) => catA.localeCompare(catB))
-                                .map(([category, nodes]) => (
+                                .map(([category, content]) => (
                                      <li key={category} className="library-category">
                                          <details open>
                                             <summary className="category-summary">
@@ -66,7 +66,25 @@ export const FileSelectorModal = ({ isOpen, onClose, libraryTree, onSelectFile }
                                                 <span>{category}</span>
                                             </summary>
                                             <ul>
-                                                {nodes.map(node => <FileSelectorNode key={node.path} node={node} onSelectFile={handleFileSelected} />)}
+                                                {/* FIX: Handle MusicSubcategories which is an object, not an array that can be mapped directly. */}
+                                                {Array.isArray(content)
+                                                    ? content.map(node => <FileSelectorNode key={node.path} node={node} onSelectFile={handleFileSelected} />)
+                                                    : Object.entries(content)
+                                                        .sort(([subA], [subB]) => subA.localeCompare(subB))
+                                                        .map(([subcategory, nodes]) => (
+                                                            <li key={subcategory} className="file-selector-item folder-item">
+                                                                <details>
+                                                                    <summary>
+                                                                        <Icon name="folder_special" />
+                                                                        <span>{subcategory}</span>
+                                                                    </summary>
+                                                                    <ul>
+                                                                        {nodes.map(node => <FileSelectorNode key={node.path} node={node} onSelectFile={handleFileSelected} />)}
+                                                                    </ul>
+                                                                </details>
+                                                            </li>
+                                                        ))
+                                                }
                                             </ul>
                                          </details>
                                      </li>

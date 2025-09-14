@@ -28,7 +28,24 @@ export const SchedulerModal = ({
     const [confirmation, setConfirmation] = useState<{ message: string, onConfirm: () => void } | null>(null);
     const [isFileSelectorOpen, setIsFileSelectorOpen] = useState(false);
 
-    const musicFolders = Object.values(libraryTree).flat().filter(node => node.type === 'folder');
+    // FIX: Correctly get all folders, including nested ones, from the library tree.
+    const getAllFolders = (tree: LibraryTree): FileNode[] => {
+        const folders: FileNode[] = [];
+        const traverse = (node: FileNode) => {
+            if (node.type === 'folder') {
+                folders.push(node);
+                if (node.children) {
+                    node.children.forEach(traverse);
+                }
+            }
+        };
+        for (const categoryContent of Object.values(tree)) {
+            const nodes = Array.isArray(categoryContent) ? categoryContent : Object.values(categoryContent).flat();
+            nodes.forEach(traverse);
+        }
+        return folders;
+    };
+    const musicFolders = getAllFolders(libraryTree);
     const weekDays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
     const handleOpenForm = (event: SchedulerEvent | null) => {
