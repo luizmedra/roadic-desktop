@@ -1,7 +1,7 @@
 // FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories } from './types'; // --- ALTERADO: Adicionado MusicSubcategories ---
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode } from './types';
 import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URL, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
@@ -29,7 +29,6 @@ import { TickerOptionsModal } from './components/modals/TickerOptionsModal';
 import { RepetitionRulesModal } from './components/modals/RepetitionRulesModal';
 import { CategorySelectionModal } from './components/modals/CategorySelectionModal';
 import { LayoutModal } from './components/modals/LayoutModal';
-import { SubcategoryModal } from './components/modals/SubcategoryModal'; // --- NOVO: Importa o modal de subcategoria ---
 
 
 // --- Library Manager Modal Component ---
@@ -172,7 +171,6 @@ const App = () => {
     // FIX: Replace 'aistudio.useState' with 'useState'
     const [isRepetitionRulesModalOpen, setIsRepetitionRulesModalOpen] = useState(false);
     const [isCategorySelectionOpen, setIsCategorySelectionOpen] = useState(false);
-    const [isSubcategoryModalOpen, setIsSubcategoryModalOpen] = useState(false); // --- NOVO: Estado para o modal de subcategoria ---
 
 
     // Data and Config States
@@ -199,8 +197,6 @@ const App = () => {
         repeatAlbumMinutes: 120,
         compareAlbumsSameArtistOnly: true,
     });
-    // --- NOVO: Estado para mapear pastas de música a subcategorias ---
-    const [musicSubcategoryMap, setMusicSubcategoryMap] = useState<Record<string, string>>({}); // Formato: { [handle.name]: subcategoryName }
     // FIX: Replace 'aistudio.useState' with 'useState'
     const [cartPads, setCartPads] = useState<CartPadType[]>(() =>
         Array.from({ length: 16 }, (_, i) => ({
@@ -272,9 +268,6 @@ const App = () => {
     const micAudioRef = useRef<HTMLAudioElement>(null);
     // FIX: Replace 'aistudio.useRef' with 'useRef'
     const cartObjectUrlsRef = useRef(cartObjectUrls);
-    // --- NOVO: Ref para guardar a pasta enquanto o modal de subcategoria está aberto ---
-    const folderToAddRef = useRef<FileSystemDirectoryHandle | null>(null);
-    const categoryToAddRef = useRef<string | null>(null); // --- CORREÇÃO: Adicionado para o novo fluxo
     cartObjectUrlsRef.current = cartObjectUrls;
 
 
@@ -434,7 +427,6 @@ const App = () => {
                 loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                 loadedRssUrl, loadedSchedulerLastRan, loadedHandleKeys, loadedHandlesData,
                 loadedRepetitionRules, loadedLayoutMode,
-                loadedSubcategoryMap, // --- NOVO: Carrega o mapa de subcategorias ---
             ] = await Promise.all([
                 db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                 db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -455,7 +447,6 @@ const App = () => {
                 db.getAllVals<FileSystemDirectoryHandle | FileSystemDirectoryHandle[]>('categorizedHandles'),
                 db.getVal<RepetitionRules>('settings', 'repetitionRules'),
                 db.getVal<LayoutMode>('settings', 'layoutMode'),
-                db.getVal<Record<string, string>>('settings', 'musicSubcategoryMap'), // --- NOVO: Carrega o mapa de subcategorias ---
             ]);
 
             if (loadedPlaylist) setPlaylist(loadedPlaylist.map(p => ({...p, file: undefined, isOffline: true })));
@@ -474,7 +465,6 @@ const App = () => {
             if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
             if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
             if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
-            if (loadedSubcategoryMap) setMusicSubcategoryMap(loadedSubcategoryMap); // --- NOVO: Define o estado do mapa de subcategorias ---
             
             const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
             if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
@@ -537,9 +527,6 @@ const App = () => {
     useEffect(() => { if (!isLoading) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading]);
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading]);
-    // --- NOVO: Salva o mapa de subcategorias quando ele muda ---
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'musicSubcategoryMap', musicSubcategoryMap); }, [musicSubcategoryMap, isLoading]);
-
 
     // Cleanup for Object URLs on unmount
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
@@ -866,7 +853,7 @@ const App = () => {
             };
             
             const categoryName = schedulerEvent.action === 'hora_certa' ? 'Hora Certa' : 'Temperatura';
-            const allFilesInCategory = (libraryTree[categoryName] as FileNode[] || [])
+            const allFilesInCategory = (libraryTree[categoryName] || [])
                 .flatMap(node => flattenFolder(node))
                 .filter(f => f.type === 'file' && f.file);
 
@@ -1619,7 +1606,7 @@ const App = () => {
     };
     
     // --- Library Management & Hydration ---
-    // --- ALTERADO: Lógica de hidratação para incluir subcategorias ---
+    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         if (isLoading) return;
         if (isHydrated) return;
@@ -1629,78 +1616,42 @@ const App = () => {
             const allFilesMap = new Map<string, File>();
 
             for (const [category, handles] of categorizedHandles.entries()) {
-                // --- NOVO: Lógica especial para a categoria "Músicas" ---
-                if (category === 'Músicas') {
-                    const musicSubcategories: MusicSubcategories = {};
-
-                    for (const handle of handles) {
-                        const subcategoryName = musicSubcategoryMap[handle.name] || 'Geral'; // Categoria padrão
-                        
-                        try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
-                            if (permission === 'granted') {
-                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                                
-                                if (!musicSubcategories[subcategoryName]) {
-                                    musicSubcategories[subcategoryName] = [];
-                                }
-                                musicSubcategories[subcategoryName].push(rootNode);
-
-                                for (const [path, file] of filesMap.entries()) {
-                                    allFilesMap.set(path, file);
-                                }
-                            } else {
-                                const offlineNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                                if (!musicSubcategories[subcategoryName]) {
-                                    musicSubcategories[subcategoryName] = [];
-                                }
-                                musicSubcategories[subcategoryName].push(offlineNode);
-                                console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
+                const categoryNodes: FileNode[] = [];
+                for (const handle of handles) {
+                    try {
+                        const permission = await handle.queryPermission({ mode: 'read' });
+                        if (permission === 'granted') {
+                            const { rootNode, filesMap } = await buildTreeFromHandle(handle);
+                            categoryNodes.push(rootNode);
+                            for (const [path, file] of filesMap.entries()) {
+                                allFilesMap.set(path, file);
                             }
-                        } catch (error) {
-                             console.error(`Error processing handle ${handle.name}:`, error);
-                             const errorNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                            if (!musicSubcategories[subcategoryName]) {
-                                musicSubcategories[subcategoryName] = [];
-                            }
-                            musicSubcategories[subcategoryName].push(errorNode);
+                        } else {
+                            const offlineNode: FileNode = {
+                                name: handle.name,
+                                type: 'folder',
+                                path: handle.name,
+                                children: [],
+                                isOffline: true,
+                            };
+                            categoryNodes.push(offlineNode);
+                            console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
                         }
+                    } catch (error) {
+                         console.error(`Error processing handle ${handle.name}:`, error);
+                         const errorNode: FileNode = {
+                            name: handle.name,
+                            type: 'folder',
+                            path: handle.name,
+                            children: [],
+                            isOffline: true,
+                        };
+                        categoryNodes.push(errorNode);
                     }
-                    
-                    for (const subcat in musicSubcategories) {
-                        musicSubcategories[subcat].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-                    }
-
-                    if (Object.keys(musicSubcategories).length > 0) {
-                        newTree[category] = musicSubcategories;
-                    }
-                } else {
-                    // --- LÓGICA ORIGINAL PARA OUTRAS CATEGORIAS ---
-                    const categoryNodes: FileNode[] = [];
-                    for (const handle of handles) {
-                        try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
-                            if (permission === 'granted') {
-                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                                categoryNodes.push(rootNode);
-                                for (const [path, file] of filesMap.entries()) {
-                                    allFilesMap.set(path, file);
-                                }
-                            } else {
-                                const offlineNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                                categoryNodes.push(offlineNode);
-                                console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
-                            }
-                        } catch (error) {
-                             console.error(`Error processing handle ${handle.name}:`, error);
-                             const errorNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                            categoryNodes.push(errorNode);
-                        }
-                    }
-                    if (categoryNodes.length > 0) {
-                        categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-                        newTree[category] = categoryNodes;
-                    }
+                }
+                if (categoryNodes.length > 0) {
+                    categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+                    newTree[category] = categoryNodes;
                 }
             }
 
@@ -1744,30 +1695,20 @@ const App = () => {
         };
 
         processHandlesAndHydrate();
-    }, [isLoading, isHydrated, categorizedHandles, playlist, cartPads, musicSubcategoryMap]); // --- ALTERADO: Adicionado musicSubcategoryMap como dependência ---
-
-
-    // --- CORREÇÃO: Lógica de Adicionar Pastas ---
+    }, [isLoading, isHydrated, categorizedHandles, playlist, cartPads]);
 
     const handleAddCategorizedFolder = async (category: string) => {
         try {
-            if (category === 'Músicas') {
-                // Apenas abre o modal de subcategoria primeiro.
-                categoryToAddRef.current = category;
-                setIsSubcategoryModalOpen(true);
-            } else {
-                // Para outras categorias, o fluxo continua o mesmo: abre o seletor de pastas.
-                const handle = await window.showDirectoryPicker();
-                const currentHandles = categorizedHandles.get(category) || [];
-                if (currentHandles.some(h => h.name === handle.name)) {
-                    setConfirmation({ title: "Pasta Duplicada", message: "Esta pasta já foi adicionada a esta categoria.", isAlert: true, onConfirm: () => setConfirmation(null) });
-                    return;
-                }
-                const newHandles = [...currentHandles, handle];
-                setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
-                await db.setVal('categorizedHandles', category, newHandles);
-                setIsHydrated(false);
+            const handle = await window.showDirectoryPicker();
+            const currentHandles = categorizedHandles.get(category) || [];
+            if (currentHandles.some(h => h.name === handle.name)) {
+                setConfirmation({ title: "Pasta Duplicada", message: "Esta pasta já foi adicionada a esta categoria.", isAlert: true, onConfirm: () => setConfirmation(null) });
+                return;
             }
+            const newHandles = [...currentHandles, handle];
+            setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
+            await db.setVal('categorizedHandles', category, newHandles);
+            setIsHydrated(false);
         } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
                 console.log("User cancelled directory picker.");
@@ -1777,56 +1718,7 @@ const App = () => {
         }
     };
 
-    const handleSubcategorySelected = async (subcategory: string) => {
-        // Primeiro, fechamos o modal de subcategoria
-        setIsSubcategoryModalOpen(false);
-        const category = categoryToAddRef.current;
-
-        if (!category) {
-            console.error("Categoria para adicionar não foi definida.");
-            return;
-        }
-
-        try {
-            // AGORA sim, abrimos o seletor de pastas do computador
-            const handle = await window.showDirectoryPicker();
-
-            // O resto da lógica para adicionar a pasta continua aqui
-            const currentHandles = categorizedHandles.get(category) || [];
-            if (currentHandles.some(h => h.name === handle.name)) {
-                setConfirmation({ title: "Pasta Duplicada", message: "Esta pasta já foi adicionada a esta categoria.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            } else {
-                const newHandles = [...currentHandles, handle];
-                setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
-                setMusicSubcategoryMap(prev => ({ ...prev, [handle.name]: subcategory }));
-                await db.setVal('categorizedHandles', category, newHandles);
-            }
-            
-            categoryToAddRef.current = null; // Limpa a ref
-            setIsHydrated(false); 
-
-        } catch (err) {
-            if (err instanceof DOMException && err.name === 'AbortError') {
-                console.log("User cancelled directory picker after subcategory selection.");
-            } else {
-                console.error("Error picking directory:", err);
-            }
-        }
-    };
-    
-    // --- FIM DA CORREÇÃO ---
-
-
-    // --- ALTERADO: Função de remover pasta para limpar o mapa de subcategorias ---
     const handleRemoveCategorizedFolder = async (category: string, handleToRemove: FileSystemDirectoryHandle) => {
-        if (category === 'Músicas') {
-            setMusicSubcategoryMap(prev => {
-                const newMap = { ...prev };
-                delete newMap[handleToRemove.name];
-                return newMap;
-            });
-        }
-
         const newHandles = (categorizedHandles.get(category) || []).filter(h => h.name !== handleToRemove.name);
         if (newHandles.length > 0) {
             setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
@@ -2167,28 +2059,15 @@ const App = () => {
     // --- Cartwall ---
     const findCategoryForPath = (path: string): string | null => {
         const normalizedPath = normPath(path);
-        for (const [category, data] of Object.entries(libraryTree)) {
-            if (category === 'Músicas') {
-                const subcategories = data as MusicSubcategories;
-                for (const subcatName in subcategories) {
-                    for (const rootNode of subcategories[subcatName]) {
-                        if (normalizedPath.startsWith(normPath(rootNode.path))) {
-                            return category;
-                        }
-                    }
-                }
-            } else {
-                const rootNodes = data as FileNode[];
-                for (const rootNode of rootNodes) {
-                    if (normalizedPath.startsWith(normPath(rootNode.path))) {
-                        return category;
-                    }
+        for (const [category, rootNodes] of Object.entries(libraryTree)) {
+            for (const rootNode of rootNodes) {
+                if (normalizedPath.startsWith(normPath(rootNode.path))) {
+                    return category;
                 }
             }
         }
         return null;
     }
-
 
     const handlePadClick = (padNum: number) => {
         ensureAudioContext();
@@ -2468,31 +2347,6 @@ const App = () => {
 
     const isTickerEnabled = tickerModules.some(m => m.enabled);
 
-    // --- NOVO: Memo para obter a lista de subcategorias existentes ---
-    const existingSubcategories = useMemo(() => {
-        const uniqueNames = new Set(Object.values(musicSubcategoryMap));
-        return Array.from(uniqueNames).sort((a, b) => a.localeCompare(b));
-    }, [musicSubcategoryMap]);
-
-    // --- NOVO: Função para mover uma pasta para outra subcategoria ---
-    const handleMoveFolderToSubcategory = (folderPath: string, newSubcategory: string) => {
-        const rootFolderName = folderPath.split('/')[0];
-        if (!rootFolderName) return;
-
-        const musicHandles = categorizedHandles.get('Músicas') || [];
-        const handleToMove = musicHandles.find(h => h.name === rootFolderName);
-
-        if (handleToMove) {
-            setMusicSubcategoryMap(prevMap => ({
-                ...prevMap,
-                [handleToMove.name]: newSubcategory,
-            }));
-            // A re-renderização e a persistência no DB ocorrerão automaticamente pelos useEffects
-        } else {
-            console.warn(`Could not find handle for folder: ${rootFolderName}`);
-        }
-    };
-
     return (
         <div className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
             <audio ref={audioRefA} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
@@ -2543,11 +2397,10 @@ const App = () => {
             <main className={`main-content layout-${layoutMode}`}>
                 <Library 
                     libraryTree={libraryTree}
-                    onOpenCategorySelector={() => setIsCategorySelectionOpen(true)}
+                    onOpenLibraryManager={() => setIsLibraryManagerOpen(true)}
                     isLibraryConnected={categorizedHandles.size > 0}
                     onContextMenu={handleContextMenu}
                     onRequestPermission={handleRequestPermission}
-                    onMoveFolder={handleMoveFolderToSubcategory}
                 />
                 
                 <div className="center-panel">
@@ -2634,6 +2487,7 @@ const App = () => {
             {isOptionsModalOpen && <OptionsModal isOpen={isOptionsModalOpen} onClose={() => setIsOptionsModalOpen(false)} duckingVolume={duckingVolume} onDuckingVolumeChange={setDuckingVolume} openWeatherApiKey={openWeatherApiKey} onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey} exchangeRateApiKey={exchangeRateApiKey} onExchangeRateApiKeyUpdate={setExchangeRateApiKey} rssFeedUrl={rssFeedUrl} onRssFeedUrlUpdate={setRssFeedUrl} setConfirmation={setConfirmation} />}
             {isLayoutModalOpen && <LayoutModal isOpen={isLayoutModalOpen} onClose={() => setIsLayoutModalOpen(false)} currentLayout={layoutMode} onSelectLayout={setLayoutMode} />}
             {isFadeOptionsModalOpen && <FadeOptionsModal isOpen={isFadeOptionsModalOpen} onClose={() => setIsFadeOptionsModalOpen(false)} settings={fadeSettings} onSettingsChange={setFadeSettings} />}
+            {isTransmissaoModalOpen && <TransmissaoModal isOpen={isTransmissaoModalOpen} onClose={() => setIsTransmissaoModalOpen(false)} encoders={encoders} setEncoders={setEncoders} analyserNode={masterAnalyserNodeRef.current} setConfirmation={setConfirmation} />}
             {isGeneratorModalOpen && <PlaylistGeneratorModal isOpen={isGeneratorModalOpen} onClose={() => setIsGeneratorModalOpen(false)} libraryTree={libraryTree} setConfirmation={setConfirmation} />}
             {isTeaserModalOpen && <TeaserModal isOpen={isTeaserModalOpen} onClose={() => setIsTeaserModalOpen(false)} onInsertTeaser={async (config) => {
                 const items = await generateTeaserItems(config, playlist, currentTrackIndex + 1);
@@ -2663,31 +2517,18 @@ const App = () => {
             }} />}
             {isTickerOptionsModalOpen && <TickerOptionsModal isOpen={isTickerOptionsModalOpen} onClose={() => setIsTickerOptionsModalOpen(false)} modules={tickerModules} onModulesChange={setTickerModules} />}
             {isRepetitionRulesModalOpen && <RepetitionRulesModal isOpen={isRepetitionRulesModalOpen} onClose={() => setIsRepetitionRulesModalOpen(false)} rules={repetitionRules} onSave={setRepetitionRules} />}
-            
-            {/* --- NOVO: Renderização do modal de subcategoria --- */}
-            {isSubcategoryModalOpen && <SubcategoryModal 
-                isOpen={isSubcategoryModalOpen}
-                onClose={() => {
-                    setIsSubcategoryModalOpen(false);
-                    folderToAddRef.current = null;
-                }}
-                existingSubcategories={existingSubcategories}
-                onConfirm={handleSubcategorySelected}
-            />}
-            
-            {/* --- Bloco de código duplicado removido para limpeza. A versão abaixo é a correta. --- */}
-            {isTransmissaoModalOpen && <TransmissaoModal 
-                isOpen={isTransmissaoModalOpen} 
-                onClose={() => setIsTransmissaoModalOpen(false)} 
-                encoders={encoders} 
-                setEncoders={setEncoders} 
-                analyserNodeRef={masterAnalyserNodeRef}
-                setConfirmation={setConfirmation}
-                ensureAudioContext={ensureAudioContext}
-           />}
+                {/* --- COLE ESTE BLOCO DE CÓDIGO JUNTO COM OS OUTROS MODAIS --- */}
+{isTransmissaoModalOpen && <TransmissaoModal 
+    isOpen={isTransmissaoModalOpen} 
+    onClose={() => setIsTransmissaoModalOpen(false)} 
+    encoders={encoders} 
+    setEncoders={setEncoders} 
+    analyserNodeRef={masterAnalyserNodeRef}
+    setConfirmation={setConfirmation}
+    ensureAudioContext={ensureAudioContext}
+/>}
         </div>
     );
-};
+}
 
 export default App;
-}

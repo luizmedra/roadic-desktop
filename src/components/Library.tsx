@@ -1,12 +1,13 @@
+
+
 import React, { useState, useMemo } from 'react';
-import { FileNode, LibraryTree, MusicSubcategories } from '../types';
+import { FileNode, LibraryTree } from '../types';
 import { Icon } from './Icon';
 
-const FileSystemNode = ({ node, onContextMenu, category, subcategory, onRequestPermission }: { 
+const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: { 
     node: FileNode, 
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     category: string,
-    subcategory: string | null,
     onRequestPermission: (node: FileNode) => void;
 }) => {
     const [isOpen, setIsOpen] = useState(false);
@@ -20,9 +21,6 @@ const FileSystemNode = ({ node, onContextMenu, category, subcategory, onRequestP
         e.dataTransfer.setData('application/x-roadic-node-path', node.path);
         e.dataTransfer.setData('application/x-roadic-node-type', node.type);
         e.dataTransfer.setData('application/x-roadic-src-category', category);
-        if (subcategory) {
-            e.dataTransfer.setData('application/x-roadic-src-subcategory', subcategory);
-        }
     };
 
     if (node.type === 'file') {
@@ -62,7 +60,7 @@ const FileSystemNode = ({ node, onContextMenu, category, subcategory, onRequestP
                 </summary>
                 <ul>
                     {node.children && node.children.length > 0 
-                        ? node.children.map((childNode: any) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} subcategory={subcategory} onRequestPermission={onRequestPermission} />)
+                        ? node.children.map((childNode: any) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
                         : <li className="empty-folder">Pasta vazia</li>
                     }
                 </ul>
@@ -73,22 +71,18 @@ const FileSystemNode = ({ node, onContextMenu, category, subcategory, onRequestP
 
 export const Library = ({ 
     libraryTree, 
-    onOpenCategorySelector,
+    onOpenLibraryManager,
     isLibraryConnected,
     onContextMenu,
     onRequestPermission,
-    onMoveFolder, // --- NOVO: Prop para a função de mover pastas ---
 }: { 
     libraryTree: LibraryTree, 
-    onOpenCategorySelector: () => void,
+    onOpenLibraryManager: () => void,
     isLibraryConnected: boolean,
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     onRequestPermission: (node: FileNode) => void,
-    onMoveFolder: (folderPath: string, newSubcategory: string) => void, // --- NOVO: Tipo da Prop ---
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
-    // --- NOVO: Estado para feedback visual ao arrastar ---
-    const [dragOverSubcategory, setDragOverSubcategory] = useState<string | null>(null);
 
     const filteredLibraryTree = useMemo(() => {
         if (!searchTerm.trim()) {
@@ -100,10 +94,10 @@ export const Library = ({
 
         const filterNode = (node: FileNode): FileNode | null => {
             if (node.name.toLowerCase().includes(lowercasedQuery)) {
-                return node;
+                return node; // Return the whole folder if the folder name matches
             }
             if (node.type === 'file') {
-                return null;
+                return null; // File name didn't match
             }
             if (node.children) {
                 const filteredChildren = node.children.map(filterNode).filter((n): n is FileNode => n !== null);
@@ -115,27 +109,10 @@ export const Library = ({
         };
         
         for (const category in libraryTree) {
-            const categoryData = libraryTree[category];
-            if (category === 'Músicas') {
-                const subcategories = categoryData as MusicSubcategories;
-                const filteredSubcats: MusicSubcategories = {};
-                let hasResults = false;
-                for (const subcatName in subcategories) {
-                    const filteredNodes = subcategories[subcatName].map(filterNode).filter(Boolean) as FileNode[];
-                    if (filteredNodes.length > 0) {
-                        filteredSubcats[subcatName] = filteredNodes;
-                        hasResults = true;
-                    }
-                }
-                if (hasResults) {
-                    newTree[category] = filteredSubcats;
-                }
-            } else {
-                const nodes = categoryData as FileNode[];
-                const filteredNodes = nodes.map(filterNode).filter((n): n is FileNode => n !== null);
-                if(filteredNodes.length > 0) {
-                    newTree[category] = filteredNodes;
-                }
+            const nodes = libraryTree[category];
+            const filteredNodes = nodes.map(filterNode).filter((n): n is FileNode => n !== null);
+            if(filteredNodes.length > 0) {
+                newTree[category] = filteredNodes;
             }
         }
         
@@ -147,8 +124,8 @@ export const Library = ({
             <div>
                 <h2>Biblioteca</h2>
                 <div className="library-actions">
-                     <button className="btn-files" aria-label="Adicionar Pasta" onClick={onOpenCategorySelector}>
-                        <Icon name="create_new_folder"/> Adicionar Pasta
+                     <button className="btn-files" aria-label="Gerenciar Biblioteca" onClick={onOpenLibraryManager}>
+                        <Icon name="folder_managed"/> Gerenciar Biblioteca
                     </button>
                 </div>
                  <div className="library-search">
@@ -177,80 +154,18 @@ export const Library = ({
                      <ul>
                         {Object.entries(filteredLibraryTree)
                             .sort(([catA], [catB]) => catA.localeCompare(catB))
-                            .map(([category, data]) => {
-                            if (category === 'Músicas') {
-                                const subcategories = data as MusicSubcategories;
-                                return (
-                                    <li key={category} className="library-category">
-                                        <details open>
-                                            <summary>
-                                                <Icon name="music_note" className="category-icon" /> {category}
-                                            </summary>
-                                            <ul>
-                                                {Object.keys(subcategories).length > 0 ? (
-                                                    Object.entries(subcategories)
-                                                        .sort(([subA], [subB]) => subA.localeCompare(subB))
-                                                        .map(([subcatName, folders]) => (
-                                                            <li key={subcatName} className="library-subcategory">
-                                                                <details open>
-                                                                    {/* --- ALTERAÇÕES AQUI --- */}
-                                                                    <summary
-                                                                        style={{
-                                                                            color: 'var(--accent-yellow, #FFC107)',
-                                                                            border: dragOverSubcategory === subcatName ? '2px dashed var(--accent-color)' : '2px dashed transparent',
-                                                                            borderRadius: '4px',
-                                                                            padding: '2px',
-                                                                            margin: '-2px',
-                                                                            transition: 'border 0.2s ease-in-out',
-                                                                        }}
-                                                                        onDragOver={(e) => e.preventDefault()}
-                                                                        onDragEnter={() => setDragOverSubcategory(subcatName)}
-                                                                        onDragLeave={() => setDragOverSubcategory(null)}
-                                                                        onDrop={(e) => {
-                                                                            e.preventDefault();
-                                                                            setDragOverSubcategory(null);
-                                                                            const nodeType = e.dataTransfer.getData('application/x-roadic-node-type');
-                                                                            const sourceSubcategory = e.dataTransfer.getData('application/x-roadic-src-subcategory');
-                                                                            
-                                                                            if (nodeType === 'folder' && sourceSubcategory && sourceSubcategory !== subcatName) {
-                                                                                const folderPath = e.dataTransfer.getData('application/x-roadic-node-path');
-                                                                                onMoveFolder(folderPath, subcatName);
-                                                                            }
-                                                                        }}
-                                                                    >
-                                                                        <Icon name="folder_special" /> {subcatName}
-                                                                    </summary>
-                                                                    <ul>
-                                                                        {folders.map(node => (
-                                                                            <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} subcategory={subcatName} onRequestPermission={onRequestPermission} />
-                                                                        ))}
-                                                                    </ul>
-                                                                </details>
-                                                            </li>
-                                                        ))
-                                                ) : (
-                                                    <li className="empty-folder">Nenhuma subcategoria de música adicionada.</li>
-                                                )}
-                                            </ul>
-                                        </details>
-                                    </li>
-                                );
-                            } else {
-                                const nodes = data as FileNode[];
-                                return (
-                                     <li key={category} className="library-category">
-                                        <details open>
-                                            <summary>
-                                                <Icon name="topic" className="category-icon" /> {category}
-                                            </summary>
-                                            <ul>
-                                                {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} subcategory={null} onRequestPermission={onRequestPermission} />)}
-                                            </ul>
-                                        </details>
-                                     </li>
-                                );
-                            }
-                        })}
+                            .map(([category, nodes]) => (
+                             <li key={category} className="library-category">
+                                <details open>
+                                    <summary>
+                                        <Icon name="topic" className="category-icon" /> {category}
+                                    </summary>
+                                    <ul>
+                                        {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)}
+                                    </ul>
+                                </details>
+                             </li>
+                        ))}
                      </ul>
                 ) : (
                     <div className="empty-placeholder">
@@ -264,12 +179,7 @@ export const Library = ({
                             <>
                                 <Icon name={isLibraryConnected ? "folder_off" : "link"} className="placeholder-icon" />
                                 <p>{isLibraryConnected ? 'Biblioteca Vazia' : 'Nenhuma Biblioteca Conectada'}</p>
-                                <span 
-                                  style={{cursor: 'pointer'}} 
-                                  onClick={onOpenCategorySelector}
-                                >
-                                  {isLibraryConnected ? 'A biblioteca não contém mídias.' : 'Clique em "Adicionar Pasta" para começar'}
-                                </span>
+                                <span>{isLibraryConnected ? 'A biblioteca não contém mídias.' : 'Clique em "Gerenciar Biblioteca" para começar'}</span>
                             </>
                         )}
                     </div>
