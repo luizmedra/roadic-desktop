@@ -1,5 +1,3 @@
-
-
 import React, { useState, useMemo } from 'react';
 import { FileNode, LibraryTree } from '../types';
 import { Icon } from './Icon';
@@ -71,13 +69,13 @@ const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: 
 
 export const Library = ({ 
     libraryTree, 
-    onOpenLibraryManager,
+    onOpenCategorySelector, // <-- ALTERAÇÃO 1: Renomeado de onOpenLibraryManager
     isLibraryConnected,
     onContextMenu,
     onRequestPermission,
 }: { 
     libraryTree: LibraryTree, 
-    onOpenLibraryManager: () => void,
+    onOpenCategorySelector: () => void, // <-- ALTERAÇÃO 2: Renomeado e ajustado
     isLibraryConnected: boolean,
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     onRequestPermission: (node: FileNode) => void,
@@ -94,10 +92,10 @@ export const Library = ({
 
         const filterNode = (node: FileNode): FileNode | null => {
             if (node.name.toLowerCase().includes(lowercasedQuery)) {
-                return node; // Return the whole folder if the folder name matches
+                return node;
             }
             if (node.type === 'file') {
-                return null; // File name didn't match
+                return null;
             }
             if (node.children) {
                 const filteredChildren = node.children.map(filterNode).filter((n): n is FileNode => n !== null);
@@ -124,8 +122,9 @@ export const Library = ({
             <div>
                 <h2>Biblioteca</h2>
                 <div className="library-actions">
-                     <button className="btn-files" aria-label="Gerenciar Biblioteca" onClick={onOpenLibraryManager}>
-                        <Icon name="folder_managed"/> Gerenciar Biblioteca
+                     {/* ALTERAÇÃO 3: Botão agora é para adicionar pasta e chama a nova função */}
+                     <button className="btn-files" aria-label="Adicionar Pasta" onClick={onOpenCategorySelector}>
+                        <Icon name="create_new_folder"/> Adicionar Pasta
                     </button>
                 </div>
                  <div className="library-search">
@@ -179,7 +178,7 @@ export const Library = ({
                             <>
                                 <Icon name={isLibraryConnected ? "folder_off" : "link"} className="placeholder-icon" />
                                 <p>{isLibraryConnected ? 'Biblioteca Vazia' : 'Nenhuma Biblioteca Conectada'}</p>
-                                <span>{isLibraryConnected ? 'A biblioteca não contém mídias.' : 'Clique em "Gerenciar Biblioteca" para começar'}</span>
+                                <span>{isLibraryConnected ? 'A biblioteca não contém mídias.' : 'Clique em "Adicionar Pasta" para começar'}</span>
                             </>
                         )}
                     </div>

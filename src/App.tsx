@@ -2397,7 +2397,7 @@ const App = () => {
             <main className={`main-content layout-${layoutMode}`}>
                 <Library 
                     libraryTree={libraryTree}
-                    onOpenLibraryManager={() => setIsLibraryManagerOpen(true)}
+                    onOpenCategorySelector={() => setIsCategorySelectionOpen(true)}
                     isLibraryConnected={categorizedHandles.size > 0}
                     onContextMenu={handleContextMenu}
                     onRequestPermission={handleRequestPermission}
