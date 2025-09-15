@@ -5,7 +5,7 @@ import { Icon } from '../Icon';
 import { formatDuration } from '../../utils';
 
 // TIPOS DE DADOS PARA OS NOVOS RELATÓRIOS
-type ReportType = 'topArtists' | 'topTracks' | 'fullLog';
+type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials';
 
 interface ArtistReportItem {
     artist: string;
@@ -17,6 +17,13 @@ interface TrackReportItem {
     path: string; // Adicionado para uma chave única
     count: number;
 }
+// NOVO TIPO PARA SPOTS
+interface CommercialReportItem {
+    name: string;
+    count: number;
+    path: string; // Adicionado para uma chave única
+}
+
 
 // Função para obter a data local no formato YYYY-MM-DD para evitar bugs de fuso horário
 const getLocalDateString = (date: Date): string => {
@@ -86,6 +93,20 @@ export const ReportsModal = ({
                  const sortedTracks: TrackReportItem[] = Array.from(trackMap.values())
                     .sort((a, b) => b.count - a.count);
                 setReportData(sortedTracks);
+            } else if (reportType === 'topCommercials') {
+                const commercialMap = new Map<string, CommercialReportItem>();
+                fetchedLogs.forEach(log => {
+                    if (log.type === 'commercial' || log.type === 'cartwall') {
+                        const key = log.path;
+                        if (!commercialMap.has(key)) {
+                            commercialMap.set(key, { name: log.name, path: log.path, count: 0 });
+                        }
+                        commercialMap.get(key)!.count += 1;
+                    }
+                });
+                const sortedCommercials: CommercialReportItem[] = Array.from(commercialMap.values())
+                    .sort((a, b) => b.count - a.count);
+                setReportData(sortedCommercials);
             } else { // fullLog
                 setReportData(fetchedLogs.sort((a, b) => b.timestamp - a.timestamp));
             }
@@ -101,6 +122,7 @@ export const ReportsModal = ({
     useEffect(() => {
         if (isOpen) {
             setReportGenerated(false);
+            setReportData([]);
             const today = getLocalDateString(new Date());
             setStartDate(today);
             setEndDate(today);
@@ -108,7 +130,6 @@ export const ReportsModal = ({
         }
     }, [isOpen]);
     
-    // --- CORREÇÃO: Função de impressão reintroduzida ---
     const handlePrint = () => window.print();
 
     const exportToCsv = () => {
@@ -135,6 +156,14 @@ export const ReportsModal = ({
                 item.count
             ]);
             filename = `musicas_mais_tocadas_${startDate}_${endDate}.csv`;
+        } else if (reportType === 'topCommercials') {
+            headers = ['#', 'Spot Comercial', 'Execuções'];
+            rows = (reportData as CommercialReportItem[]).map((item, index) => [
+                index + 1,
+                `"${item.name.replace(/"/g, '""')}"`,
+                item.count
+            ]);
+            filename = `spots_mais_tocados_${startDate}_${endDate}.csv`;
         }
 
         if (headers.length === 0) return;
@@ -184,6 +213,17 @@ export const ReportsModal = ({
                         </tbody>
                     </table>
                 );
+            case 'topCommercials':
+                return (
+                    <table className="reports-table">
+                        <thead><tr><th>#</th><th>Spot Comercial</th><th>Execuções</th></tr></thead>
+                        <tbody>
+                            {(reportData as CommercialReportItem[]).map((item, index) => (
+                                <tr key={item.path}><td>{index + 1}</td><td className="log-name-cell">{item.name}</td><td>{item.count}</td></tr>
+                            ))}
+                        </tbody>
+                    </table>
+                );
             case 'fullLog':
                 return (
                      <table className="reports-table">
@@ -215,6 +255,7 @@ export const ReportsModal = ({
                     <h2>{
                         reportType === 'topArtists' ? 'Relatório de Artistas Mais Tocados' :
                         reportType === 'topTracks' ? 'Relatório de Músicas Mais Tocadas' :
+                        reportType === 'topCommercials' ? 'Relatório de Spots Mais Tocados' :
                         'Log de Reprodução Completo'
                     }</h2>
                     <p>Período de {startDate.split('-').reverse().join('/')} a {endDate.split('-').reverse().join('/')}</p>
@@ -228,9 +269,14 @@ export const ReportsModal = ({
                     <div className="report-generator-controls">
                         <div className="form-group">
                             <label>Tipo de Relatório</label>
-                            <select value={reportType} onChange={e => setReportType(e.target.value as ReportType)}>
+                            <select value={reportType} onChange={e => {
+                                setReportType(e.target.value as ReportType);
+                                setReportData([]); // FIX: Clear data on type change
+                                setReportGenerated(false); // FIX: Reset generated state
+                            }}>
                                 <option value="topArtists">Artistas Mais Tocados</option>
                                 <option value="topTracks">Músicas Mais Tocadas</option>
+                                <option value="topCommercials">Spots Mais Tocados</option>
                                 <option value="fullLog">Log de Reprodução Completo</option>
                             </select>
                         </div>
