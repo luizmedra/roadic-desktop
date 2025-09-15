@@ -30,6 +30,7 @@ import { RepetitionRulesModal } from './components/modals/RepetitionRulesModal';
 import { CategorySelectionModal } from './components/modals/CategorySelectionModal';
 import { LayoutModal } from './components/modals/LayoutModal';
 import { ReportsModal } from './components/modals/ReportsModal';
+import { SubcategoryModal } from './components/modals/SubcategoryModal';
 
 
 // --- Library Manager Modal Component ---
@@ -173,6 +174,7 @@ const App = () => {
     const [isRepetitionRulesModalOpen, setIsRepetitionRulesModalOpen] = useState(false);
     const [isCategorySelectionOpen, setIsCategorySelectionOpen] = useState(false);
     const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
+    const [isSubcategoryModalOpen, setIsSubcategoryModalOpen] = useState(false);
 
 
     // Data and Config States
@@ -256,6 +258,10 @@ const App = () => {
     const [isVozBrasilActive, setIsVozBrasilActive] = useState(false);
     // FIX: Replace 'aistudio.useState' with 'useState'
     const [vozBrasilRemainingTime, setVozBrasilRemainingTime] = useState(0);
+
+    // --- NEW: State for subcategories ---
+    const [categoryForSubcategorization, setCategoryForSubcategorization] = useState<string | null>(null);
+    const [folderSubcategoryMap, setFolderSubcategoryMap] = useState<Record<string, string>>({}); // root folder name -> subcategory
 
     // --- Refs ---
     // FIX: Replace 'aistudio.useRef' with 'useRef'
@@ -428,7 +434,7 @@ const App = () => {
                 loadedFade, loadedEncoders, loadedWeatherApiKey, loadedExchangeRateApiKey, loadedDuckingVol, 
                 loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                 loadedRssUrl, loadedSchedulerLastRan, loadedHandleKeys, loadedHandlesData,
-                loadedRepetitionRules, loadedLayoutMode,
+                loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
             ] = await Promise.all([
                 db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                 db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -449,6 +455,7 @@ const App = () => {
                 db.getAllVals<FileSystemDirectoryHandle | FileSystemDirectoryHandle[]>('categorizedHandles'),
                 db.getVal<RepetitionRules>('settings', 'repetitionRules'),
                 db.getVal<LayoutMode>('settings', 'layoutMode'),
+                db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
             ]);
 
             if (loadedPlaylist) setPlaylist(loadedPlaylist.map(p => ({...p, file: undefined, isOffline: true })));
@@ -467,6 +474,7 @@ const App = () => {
             if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
             if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
             if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
+            if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
             
             const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
             if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
@@ -535,6 +543,7 @@ const App = () => {
     useEffect(() => { if (!isLoading) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading]);
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading]);
+    useEffect(() => { if (!isLoading) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading]);
 
     // Cleanup for Object URLs on unmount
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
@@ -928,7 +937,8 @@ const App = () => {
                 const resolvedItems = await Promise.all(
                     (parsedContent as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (pItem) => {
                         const node = findNodeByPath(pItem.path, libraryTree);
-                        const itemType = schedulerEvent.action === 'bloco_comercial' ? 'commercial' : (pItem.type || 'music');
+                        // FIX: Prioritize the type from the playlist file itself (e.g., for vignettes inside commercial blocks).
+                        const itemType = pItem.type || (schedulerEvent.action === 'bloco_comercial' ? 'commercial' : 'music');
                         if (node && node.file) {
                             const duration = await getAudioDuration(node.file);
                             const metadata = extractMetadataFromPath(node.path, node.name);
@@ -1647,44 +1657,74 @@ const App = () => {
             const allFilesMap = new Map<string, File>();
 
             for (const [category, handles] of categorizedHandles.entries()) {
-                const categoryNodes: FileNode[] = [];
-                for (const handle of handles) {
-                    try {
-                        const permission = await handle.queryPermission({ mode: 'read' });
-                        if (permission === 'granted') {
-                            const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                            categoryNodes.push(rootNode);
-                            for (const [path, file] of filesMap.entries()) {
-                                allFilesMap.set(path, file);
+                if (category === 'Músicas') {
+                    const musicSubcategories: MusicSubcategories = {};
+                    
+                    for (const handle of handles) {
+                        try {
+                            const permission = await handle.queryPermission({ mode: 'read' });
+                            const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
+                            if (!musicSubcategories[subcategory]) {
+                                musicSubcategories[subcategory] = [];
                             }
-                        } else {
-                            const offlineNode: FileNode = {
-                                name: handle.name,
-                                type: 'folder',
-                                path: handle.name,
-                                children: [],
-                                isOffline: true,
-                            };
-                            categoryNodes.push(offlineNode);
-                            console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
+
+                            if (permission === 'granted') {
+                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
+                                musicSubcategories[subcategory].push(rootNode);
+                                for (const [path, file] of filesMap.entries()) {
+                                    allFilesMap.set(path, file);
+                                }
+                            } else {
+                                const offlineNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
+                                musicSubcategories[subcategory].push(offlineNode);
+                                console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
+                            }
+                        } catch (error) {
+                             console.error(`Error processing handle ${handle.name}:`, error);
+                             const errorNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
+                             const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
+                             if (!musicSubcategories[subcategory]) {
+                                musicSubcategories[subcategory] = [];
+                             }
+                             musicSubcategories[subcategory].push(errorNode);
                         }
-                    } catch (error) {
-                         console.error(`Error processing handle ${handle.name}:`, error);
-                         const errorNode: FileNode = {
-                            name: handle.name,
-                            type: 'folder',
-                            path: handle.name,
-                            children: [],
-                            isOffline: true,
-                        };
-                        categoryNodes.push(errorNode);
+                    }
+                    // --- CORREÇÃO: Ordenar pastas dentro de cada subcategoria de música ---
+                    for (const subcategory in musicSubcategories) {
+                        musicSubcategories[subcategory].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+                    }
+                    newTree[category] = musicSubcategories;
+
+                } else {
+                    const categoryNodes: FileNode[] = [];
+                    for (const handle of handles) {
+                        try {
+                            const permission = await handle.queryPermission({ mode: 'read' });
+                            if (permission === 'granted') {
+                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
+                                categoryNodes.push(rootNode);
+                                for (const [path, file] of filesMap.entries()) {
+                                    allFilesMap.set(path, file);
+                                }
+                            } else {
+                                const offlineNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
+                                categoryNodes.push(offlineNode);
+                                console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
+                            }
+                        } catch (error) {
+                             console.error(`Error processing handle ${handle.name}:`, error);
+                             const errorNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
+                            categoryNodes.push(errorNode);
+                        }
+                    }
+                    if (categoryNodes.length > 0) {
+                        // --- CORREÇÃO: Ordenar pastas para todas as outras categorias ---
+                        categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+                        newTree[category] = categoryNodes;
                     }
                 }
-                if (categoryNodes.length > 0) {
-                    categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-                    newTree[category] = categoryNodes;
-                }
             }
+
 
             setLibraryTree(newTree);
 
@@ -1727,20 +1767,36 @@ const App = () => {
         };
 
         processHandlesAndHydrate();
-    }, [isLoading, isHydrated, categorizedHandles]);
+    }, [isLoading, isHydrated, categorizedHandles, folderSubcategoryMap]);
 
-    const handleAddCategorizedFolder = async (category: string) => {
+    const addFolderWithMetadata = async (handle: FileSystemDirectoryHandle, category: string, subcategory?: string) => {
+        if (category === 'Músicas' && subcategory) {
+            setFolderSubcategoryMap(prev => ({ ...prev, [handle.name]: subcategory }));
+        }
+        
+        const currentHandles = categorizedHandles.get(category) || [];
+        const newHandles = [...currentHandles, handle];
+        setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
+        await db.setVal('categorizedHandles', category, newHandles);
+
+        setIsHydrated(false);
+    };
+
+    const promptForFolder = async (category: string, subcategory?: string) => {
         try {
             const handle = await window.showDirectoryPicker();
-            const currentHandles = categorizedHandles.get(category) || [];
-            if (currentHandles.some(h => h.name === handle.name)) {
-                setConfirmation({ title: "Pasta Duplicada", message: "Esta pasta já foi adicionada a esta categoria.", isAlert: true, onConfirm: () => setConfirmation(null) });
+            
+            const allHandles = Array.from(categorizedHandles.values()).flat();
+            const isSamePromises = allHandles.map(h => h.isSameEntry(handle));
+            const sameResults = await Promise.all(isSamePromises);
+            const isAlreadyConnected = sameResults.some(isSame => isSame);
+    
+            if (isAlreadyConnected) {
+                setConfirmation({ title: "Pasta Duplicada", message: `A pasta "${handle.name}" já foi adicionada à biblioteca.`, isAlert: true, onConfirm: () => setConfirmation(null) });
                 return;
             }
-            const newHandles = [...currentHandles, handle];
-            setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
-            await db.setVal('categorizedHandles', category, newHandles);
-            setIsHydrated(false);
+    
+            addFolderWithMetadata(handle, category, subcategory);
         } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
                 console.log("User cancelled directory picker.");
@@ -1748,6 +1804,24 @@ const App = () => {
                 console.error("Error picking directory:", err);
             }
         }
+    };
+    
+    const handleCategorySelected = (category: string) => {
+        setIsCategorySelectionOpen(false);
+        if (category === 'Músicas') {
+            setCategoryForSubcategorization('Músicas');
+            setIsSubcategoryModalOpen(true);
+        } else {
+            promptForFolder(category);
+        }
+    };
+    
+    const handleSubcategoryConfirmed = (subcategory: string) => {
+        setIsSubcategoryModalOpen(false);
+        if (categoryForSubcategorization) {
+            promptForFolder(categoryForSubcategorization, subcategory);
+        }
+        setCategoryForSubcategorization(null);
     };
 
     const handleRemoveCategorizedFolder = async (category: string, handleToRemove: FileSystemDirectoryHandle) => {
@@ -1855,7 +1929,7 @@ const App = () => {
             if (item.id === currentTrack?.id) {
                 setConfirmation({
                     title: "Ação Inválida",
-                    message: "Não é possível remover a faixa que está tocando ou pausada. Pare a reprodução (STOP) para remover.",
+                    message: "Não é possível remover la faixa que está tocando ou pausada. Pare a reprodução (STOP) para remover.",
                     isAlert: true,
                     onConfirm: () => setConfirmation(null),
                 });
@@ -2526,11 +2600,23 @@ const App = () => {
             {isTickerEnabled && <Ticker items={tickerItems} />}
             
             {/* --- Modals --- */}
-            {isCategorySelectionOpen && <CategorySelectionModal isOpen={isCategorySelectionOpen} onClose={() => setIsCategorySelectionOpen(false)} onSelectCategory={(category) => {
-                setIsCategorySelectionOpen(false);
-                handleAddCategorizedFolder(category);
-            }} />}
-            {isLibraryManagerOpen && <LibraryManagerModal isOpen={isLibraryManagerOpen} onClose={() => setIsLibraryManagerOpen(false)} categorizedHandles={categorizedHandles} onAddFolder={handleAddCategorizedFolder} onRemoveFolder={handleRemoveCategorizedFolder} />}
+            {isCategorySelectionOpen && <CategorySelectionModal isOpen={isCategorySelectionOpen} onClose={() => setIsCategorySelectionOpen(false)} onSelectCategory={handleCategorySelected} />}
+            {isSubcategoryModalOpen && (
+                <SubcategoryModal
+                    isOpen={isSubcategoryModalOpen}
+                    onClose={() => {
+                        setIsSubcategoryModalOpen(false);
+                        setCategoryForSubcategorization(null);
+                    }}
+                    onConfirm={handleSubcategoryConfirmed}
+                    existingSubcategories={
+                        libraryTree['Músicas'] && !Array.isArray(libraryTree['Músicas'])
+                            ? Object.keys(libraryTree['Músicas'])
+                            : []
+                    }
+                />
+            )}
+            {isLibraryManagerOpen && <LibraryManagerModal isOpen={isLibraryManagerOpen} onClose={() => setIsLibraryManagerOpen(false)} categorizedHandles={categorizedHandles} onAddFolder={(cat) => promptForFolder(cat)} onRemoveFolder={handleRemoveCategorizedFolder} />}
             {contextMenu && <ContextMenu menu={contextMenu} onAction={handleContextMenuAction} />}
             {confirmation && <ConfirmationModal isOpen={!!confirmation} {...confirmation} onCancel={() => setConfirmation(null)} />}
             {isVignetteModalOpen && <InsertVignettesModal isOpen={isVignetteModalOpen} onClose={() => setIsVignetteModalOpen(false)} onInsert={handleInsertVignettes} libraryTree={libraryTree} />}

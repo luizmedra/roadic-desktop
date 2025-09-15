@@ -792,6 +792,18 @@ button:disabled, input:disabled, select:disabled {
     color: var(--accent-pink);
 }
 
+.library-subcategory > details > summary {
+    font-weight: 600;
+    color: var(--accent-yellow-border-dark);
+}
+.library-subcategory > details > summary .material-symbols-outlined {
+    color: var(--accent-yellow-border-dark);
+}
+.light-theme .library-subcategory > details > summary,
+.light-theme .library-subcategory > details > summary .material-symbols-outlined {
+    color: var(--accent-yellow-border-light);
+}
+
 /* Center Panel */
 .center-panel {
     grid-area: center;

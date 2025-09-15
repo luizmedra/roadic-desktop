@@ -121,7 +121,6 @@ export const findNodeByPath = (path: string, libraryTree: LibraryTree): FileNode
   for (const catKey of Object.keys(libraryTree)) {
     const categoryContent = libraryTree[catKey];
     if (categoryContent) {
-        // FIX: Handle both FileNode[] and MusicSubcategories
         if (Array.isArray(categoryContent)) {
             const result = traversePath(parts, categoryContent);
             if (result) return result;
@@ -162,7 +161,6 @@ export const findNodeByFilename = (
   );
 
   for (const cat of cats) {
-    // FIX: Handle both FileNode[] and MusicSubcategories by collecting all nodes first.
     const categoryContent = libraryTree[cat];
     if (!categoryContent) continue;
     
@@ -273,13 +271,11 @@ export const buildTreeFromHandle = async (
         for await (const entry of handle.values()) {
             const path = `${currentPath}/${entry.name}`;
             if (entry.kind === 'directory') {
-                // FIX: Cast FileSystemHandle to FileSystemDirectoryHandle for recursive call
                 const children = await processContents(entry as FileSystemDirectoryHandle, path);
                 nodes.push({ name: entry.name, type: 'folder', path, children });
             } else if (entry.kind === 'file') {
                 const ext = entry.name.split('.').pop()?.toLowerCase() || '';
                 if (AUDIO_EXTENSIONS.includes(ext)) {
-                    // FIX: Cast FileSystemHandle to FileSystemFileHandle to access getFile method
                     const file = await (entry as FileSystemFileHandle).getFile();
                     nodes.push({ name: entry.name, type: 'file', path, file });
                     filesMap.set(normPath(path), file);
@@ -430,7 +426,6 @@ export const libraryTreeToArray = (tree: LibraryTree): FileNode[] => {
   const arr: FileNode[] = [];
   for (const cat of Object.keys(tree)) {
     const nodes = tree[cat] || [];
-    // FIX: Handle MusicSubcategories by flattening its values
     if (Array.isArray(nodes)) {
         arr.push(...nodes);
     } else {

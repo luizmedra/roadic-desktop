@@ -23,7 +23,6 @@ const FileSelectorNode = ({ node, onSelectFile }: { node: FileNode; onSelectFile
                 </summary>
                 <ul>
                     {node.children && node.children.length > 0
-                        // FIX: Explicitly type 'child' to ensure correct type inference in recursive component.
                         ? node.children.map((child: FileNode) => <FileSelectorNode key={child.path} node={child} onSelectFile={onSelectFile} />)
                         : <li className="empty-folder">Pasta vazia</li>
                     }
@@ -66,7 +65,6 @@ export const FileSelectorModal = ({ isOpen, onClose, libraryTree, onSelectFile }
                                                 <span>{category}</span>
                                             </summary>
                                             <ul>
-                                                {/* FIX: Handle MusicSubcategories which is an object, not an array that can be mapped directly. */}
                                                 {Array.isArray(content)
                                                     ? content.map(node => <FileSelectorNode key={node.path} node={node} onSelectFile={handleFileSelected} />)
                                                     : Object.entries(content)

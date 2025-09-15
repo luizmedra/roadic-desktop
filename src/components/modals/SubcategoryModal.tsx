@@ -1,4 +1,4 @@
-// src/components/modals/SubcategoryModal.tsx - VERSÃO CORRIGIDA E AJUSTADA
+// src/components/modals/SubcategoryModal.tsx
 
 import React, { useState, useMemo } from 'react';
 import { Icon } from '../Icon';
@@ -6,7 +6,7 @@ import { Icon } from '../Icon';
 // --- NOVO: Lista de subcategorias padrão ---
 const DEFAULT_SUBATEGORIES = [
     'Rock', 'Pop', 'Sertanejo', 'MPB', 'Eletrônica', 'Hip Hop', 
-    'Samba', 'Pagode', 'Forró', 'Gospel', 'Clássica', 'Reggae'
+    'Samba & Pagode', 'Forró', 'Gospel', 'Clássica', 'Reggae'
 ];
 
 export const SubcategoryModal = ({
@@ -75,10 +75,10 @@ export const SubcategoryModal = ({
                         </div>
                     </div>
 
-                    <div className="vignette-folder-list">
+                    <div className="vignette-folder-list" style={{ maxHeight: '40vh', overflowY: 'auto' }}>
                         {filteredSubcategories.length > 0 ? (
                             filteredSubcategories.map(sub => (
-                                <div key={sub} className="folder-selector-item">
+                                <div key={sub} className="folder-selector-item" style={{ marginBottom: '4px' }}>
                                     <button className="category-button" style={{width: '100%'}} onClick={() => handleConfirm(sub)}>
                                         <Icon name="folder_special" />
                                         <span>{sub}</span>
@@ -91,10 +91,9 @@ export const SubcategoryModal = ({
 
                         {isNewSubcategory && (
                              <div className="folder-selector-item">
-                                {/* --- CORREÇÃO: Cor do botão alterada de verde para o azul do tema --- */}
-                                <button className="category-button btn-confirm" style={{width: '100%'}} onClick={() => handleConfirm(searchTerm)}>
+                                <button className="category-button btn-primary" style={{width: '100%'}} onClick={() => handleConfirm(searchTerm)}>
                                     <Icon name="add" />
-                                    <span>Criar nova categoria: "{searchTerm.trim()}"</span>
+                                    <span>Criar nova: "{searchTerm.trim()}"</span>
                                 </button>
                             </div>
                         )}
