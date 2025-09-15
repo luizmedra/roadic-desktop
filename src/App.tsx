@@ -1,7 +1,7 @@
 // FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories } from './types';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry } from './types';
 import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URL, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
@@ -29,6 +29,7 @@ import { TickerOptionsModal } from './components/modals/TickerOptionsModal';
 import { RepetitionRulesModal } from './components/modals/RepetitionRulesModal';
 import { CategorySelectionModal } from './components/modals/CategorySelectionModal';
 import { LayoutModal } from './components/modals/LayoutModal';
+import { ReportsModal } from './components/modals/ReportsModal';
 
 
 // --- Library Manager Modal Component ---
@@ -171,6 +172,7 @@ const App = () => {
     // FIX: Replace 'aistudio.useState' with 'useState'
     const [isRepetitionRulesModalOpen, setIsRepetitionRulesModalOpen] = useState(false);
     const [isCategorySelectionOpen, setIsCategorySelectionOpen] = useState(false);
+    const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
 
 
     // Data and Config States
@@ -494,7 +496,13 @@ const App = () => {
 
     // --- DB Persistence: Save on change ---
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
-    useEffect(() => { if (!isLoading) db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlist)); }, [playlist, isLoading]);
+    useEffect(() => { 
+        if (!isLoading) {
+            // Filter out transient items before saving
+            const playlistToSave = playlist.filter(item => !item.transient);
+            db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlistToSave));
+        }
+    }, [playlist, isLoading]);
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('cartwall', 'mainCartwall', stripFileObjects(cartPads)); }, [cartPads, isLoading]);
     // FIX: Replace 'aistudio.useEffect' with 'useEffect'
@@ -980,6 +988,18 @@ const App = () => {
         const playTrack = async () => {
             ensureAudioContext();
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
+
+            // Log the track that is about to play
+            if (currentTrack.duration > 0) { // Don't log placeholders
+                db.addLogEntry({
+                    source: 'Playlist',
+                    type: currentTrack.isStream ? 'stream' : (currentTrack.type === 'commercial' ? 'commercial' : (currentTrack.type === 'vignette' ? 'vignette' : 'music')),
+                    name: currentTrack.name,
+                    path: currentTrack.path,
+                    artist: currentTrack.artist || null,
+                    duration: currentTrack.duration
+                });
+            }
 
             const activePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefA : playerPathRefB;
 
@@ -1622,6 +1642,7 @@ const App = () => {
         if (isHydrated) return;
 
         const processHandlesAndHydrate = async () => {
+            console.log("Starting hydration process...");
             const newTree: LibraryTree = {};
             const allFilesMap = new Map<string, File>();
 
@@ -1702,10 +1723,11 @@ const App = () => {
             setPlaylist(hydratedPlaylist);
             setCartPads(hydratedCartPads);
             setIsHydrated(true);
+            console.log("Hydration process finished.");
         };
 
         processHandlesAndHydrate();
-    }, [isLoading, isHydrated, categorizedHandles, playlist, cartPads]);
+    }, [isLoading, isHydrated, categorizedHandles]);
 
     const handleAddCategorizedFolder = async (category: string) => {
         try {
@@ -2090,6 +2112,16 @@ const App = () => {
         
         if (!pad.file || !audio || !context) return;
         
+        // Log the cartwall playback
+        db.addLogEntry({
+            source: 'Cartwall',
+            type: 'cartwall',
+            name: pad.name,
+            path: pad.path || 'N/A',
+            artist: null, // Cartwall items typically don't have artist info readily available
+            duration: pad.totalDuration
+        });
+        
         if (!cartSourceNodeRefs.current[padIndex]) {
             try {
                 const source = context.createMediaElementSource(audio);
@@ -2394,6 +2426,7 @@ const App = () => {
                 onOpenStreamModal={() => setIsStreamModalOpen(true)}
                 onOpenTickerOptions={() => setIsTickerOptionsModalOpen(true)}
                 onOpenRepetitionRules={() => setIsRepetitionRulesModalOpen(true)}
+                onOpenReports={() => setIsReportsModalOpen(true)}
                 upcomingEventInfo={upcomingEventInfo}
                 activeTheme={activeTheme}
                 onThemeChange={setActiveTheme}
@@ -2529,6 +2562,7 @@ const App = () => {
             }} />}
             {isTickerOptionsModalOpen && <TickerOptionsModal isOpen={isTickerOptionsModalOpen} onClose={() => setIsTickerOptionsModalOpen(false)} modules={tickerModules} onModulesChange={setTickerModules} />}
             {isRepetitionRulesModalOpen && <RepetitionRulesModal isOpen={isRepetitionRulesModalOpen} onClose={() => setIsRepetitionRulesModalOpen(false)} rules={repetitionRules} onSave={setRepetitionRules} />}
+            {isReportsModalOpen && <ReportsModal isOpen={isReportsModalOpen} onClose={() => setIsReportsModalOpen(false)} />}
         </div>
     );
 }

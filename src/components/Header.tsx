@@ -37,6 +37,7 @@ export const Header = ({
     onOpenStreamModal,
     onOpenTickerOptions,
     onOpenRepetitionRules,
+    onOpenReports,
     upcomingEventInfo,
     activeTheme,
     onThemeChange,
@@ -60,6 +61,7 @@ export const Header = ({
     onOpenStreamModal: () => void;
     onOpenTickerOptions: () => void;
     onOpenRepetitionRules: () => void;
+    onOpenReports: () => void;
     upcomingEventInfo: { event: SchedulerEvent; nextRunTime: Date } | null;
     activeTheme: string;
     onThemeChange: (themeId: string) => void;
@@ -112,6 +114,7 @@ export const Header = ({
                             <div className="dropdown-item" onClick={onOpenTickerOptions}>Gerador de Caracteres</div>
                             <div className="dropdown-item" onClick={onOpenRepetitionRules}>Regras de Repetição</div>
                             <div className="dropdown-item" onClick={onOpenFadeOptions}>Opções de Transição</div>
+                            <div className="dropdown-item" onClick={onOpenReports}><Icon name="analytics"/> Relatórios e Histórico</div>
                         </div>
                     </div>
                     <div className="nav-item-dropdown">

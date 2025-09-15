@@ -1,3 +1,4 @@
+
 :root {
     --font-family: 'Inter', sans-serif;
     --accent-blue: #3B82F6;
@@ -480,6 +481,10 @@ button:disabled, input:disabled, select:disabled {
     background-color: var(--accent-blue);
     color: white;
 }
+.dropdown-item.destructive:hover {
+    background-color: var(--accent-red);
+    color: white;
+}
 
 .header-info {
     margin-left: auto;
@@ -515,40 +520,44 @@ button:disabled, input:disabled, select:disabled {
 
 
 /* THEME SELECTOR */
-/* THEME SELECTOR */
 .theme-selector-dropdown {
     padding: 12px;
-    width: 280px; /* Largura ajustada para 4 colunas */
+    width: auto;
 }
 .theme-selector-grid {
     display: grid;
+    /* DEFINITIVE FIX: Restore the grid layout for the theme selector. */
     grid-template-columns: repeat(4, 1fr); /* Mudado para 4 colunas */
     gap: 12px;
 }
 .theme-swatch {
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 4px; /* Espaçamento reduzido */
+    gap: 8px;
     cursor: pointer;
-    padding: 4px;
+    padding: 6px;
     border-radius: 6px;
     transition: background-color 0.2s;
+    border: 1px solid transparent;
 }
 .theme-swatch:hover {
     background-color: var(--bg-interactive);
 }
+.theme-swatch.active {
+    border-color: var(--accent-blue);
+    background-color: var(--bg-interactive);
+}
 .theme-swatch-color {
-    width: 24px; /* Tamanho do círculo reduzido */
-    height: 24px; /* Tamanho do círculo reduzido */
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     border: 2px solid var(--border-color);
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: border-color 0.2s;
+    flex-shrink: 0;
 }
+.theme-swatch-label {
+    font-size: 13px;
+}
+
 
 /* Main Layout */
 .main-content {
@@ -1569,6 +1578,7 @@ button:disabled, input:disabled, select:disabled {
 .form-group input[type="number"],
 .form-group input[type="text"],
 .form-group input[type="password"],
+.form-group input[type="date"],
 .form-group select {
     background-color: var(--bg-primary);
     border: 1px solid var(--border-color);
@@ -1611,17 +1621,19 @@ button:disabled, input:disabled, select:disabled {
     transition: filter 0.2s;
 }
 .modal-footer button:hover:not(:disabled) { filter: brightness(1.15); }
-.modal-footer .btn-cancel { background-color: var(--bg-interactive); color: var(--text-primary); }
-.modal-footer .btn-confirm { background-color: var(--accent-blue); color: white; }
-.modal-footer .btn-confirm:hover:not(:disabled) {
-    background-color: var(--accent-blue); /* keep it blue */
-}
-.modal-footer .btn-confirm-delete {
-    background-color: var(--accent-red);
+
+/* --- General Button Styles --- */
+.btn-primary, .modal-footer .btn-confirm {
+    background-color: var(--accent-blue);
     color: white;
 }
-.modal-footer .btn-confirm-delete:hover:not(:disabled) {
+.btn-secondary, .modal-footer .btn-cancel {
+    background-color: var(--bg-interactive);
+    color: var(--text-primary);
+}
+.btn-danger, .modal-footer .btn-confirm-delete {
     background-color: var(--accent-red);
+    color: white;
 }
 
 
@@ -2006,8 +2018,11 @@ button:disabled, input:disabled, select:disabled {
     color: var(--text-primary);
 }
 .context-menu li:hover {
-    background-color: var(--accent-red);
+    background-color: var(--accent-blue);
     color: white;
+}
+.context-menu li.destructive-action:hover {
+    background-color: var(--accent-red);
 }
 .context-menu li .material-symbols-outlined {
     font-size: 18px;
@@ -2644,4 +2659,196 @@ details.options-section > summary::-webkit-details-marker {
 .layout-info p {
     font-size: 11px;
     color: var(--text-tertiary);
+}
+
+
+/* --- REPORTS MODAL (FINAL LAYOUT V2) --- */
+.modal-content.reports-modal {
+    max-width: 800px;
+}
+.reports-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    flex-grow: 1;
+    min-height: 0;
+}
+.report-generator-controls {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr auto;
+    gap: 12px;
+    align-items: flex-end;
+    padding: 12px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+    flex-shrink: 0;
+}
+.report-generator-controls .form-group {
+    margin: 0;
+    gap: 4px;
+}
+.report-generator-controls label {
+    font-size: 11px;
+    font-weight: 500;
+}
+.report-generator-controls button {
+    padding: 8px 16px;
+}
+
+/* --- CORREÇÃO DEFINITIVA DO BOTÃO BRANCO --- */
+/* Estilo para o botão quando HABILITADO */
+.report-generator-controls .btn-confirm {
+    background-color: var(--accent-blue);
+    color: white;
+    border: 1px solid var(--accent-blue);
+}
+.report-generator-controls .btn-confirm:hover:not(:disabled) {
+    filter: brightness(1.15);
+}
+/* Estilo para o botão quando DESABILITADO */
+.report-generator-controls .btn-confirm:disabled {
+    background-color: var(--bg-tertiary) !important;
+    border-color: var(--border-color) !important;
+    color: var(--text-tertiary) !important;
+    opacity: 0.8 !important;
+    cursor: not-allowed !important;
+}
+
+.reports-table-container {
+    flex-grow: 1;
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background-color: var(--bg-secondary);
+    min-height: 250px;
+}
+.reports-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.reports-table th, .reports-table td {
+    padding: 8px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 13px;
+    white-space: nowrap;
+}
+.reports-table th {
+    font-size: 11px;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    position: sticky;
+    top: 0;
+    background-color: var(--bg-tertiary);
+}
+.reports-table tbody tr:nth-child(even) {
+    background-color: var(--bg-primary);
+}
+.reports-table tbody tr:hover {
+    background-color: var(--bg-interactive);
+}
+.reports-table .log-name-cell {
+    max-width: 300px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.log-type-badge {
+    padding: 3px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 600;
+    color: white;
+}
+.log-type-badge.type-music { background-color: var(--accent-blue); }
+.log-type-badge.type-vignette { background-color: var(--accent-pink); }
+.log-type-badge.type-commercial { background-color: #f59e0b; }
+.log-type-badge.type-cartwall { background-color: var(--accent-green); }
+.log-type-badge.type-stream { background-color: #9d4edd; }
+.log-type-badge.type-other { background-color: var(--bg-interactive); }
+
+/* --- NOVOS ESTILOS DE IMPRESSÃO --- */
+.printable-report-header {
+    display: none; /* Escondido na tela normal */
+}
+
+@media print {
+    .printable-report-header {
+        display: block !important; /* Visível apenas na impressão */
+        text-align: center;
+        margin-bottom: 24px;
+    }
+    .printable-report-header h2 {
+        font-size: 18px;
+        color: black;
+        margin-bottom: 8px;
+    }
+     .printable-report-header p {
+        font-size: 14px;
+        color: #555;
+    }
+}
+
+/* SORTABLE TABLE HEADER */
+.reports-table th.sortable {
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+}
+.reports-table th.sortable:hover {
+    color: var(--text-primary);
+}
+.sort-indicator {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 16px;
+    opacity: 0.7;
+    transition: opacity 0.2s, transform 0.2s;
+}
+.sort-indicator.descending {
+    transform: translateY(-50%) rotate(180deg);
+}
+
+
+@media print {
+    body, .modal-overlay {
+        visibility: hidden;
+        background-color: white !important;
+    }
+    .printable-report, .printable-report * {
+        visibility: visible;
+    }
+    .printable-report {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        max-width: 100%;
+        max-height: none;
+        box-shadow: none;
+        border: none;
+        padding: 0;
+        color: #000;
+        background-color: white !important;
+    }
+    .modal-header h3, .modal-header .close-button, .report-generator-controls, .report-actions, .reports-tabs {
+        display: none !important;
+    }
+    .reports-modal-body, .summary-card, .reports-table-container, .reports-table, .reports-table tbody tr:nth-child(even) {
+        background-color: white !important;
+        color: #000 !important;
+    }
+    .reports-table th, .reports-table td {
+        color: #000 !important;
+        border-color: #ccc !important;
+    }
+    .summary-card {
+        border: 1px solid #ccc;
+    }
+    .summary-card .value, .summary-card .label, .summary-card-icon .material-symbols-outlined {
+        color: #000 !important;
+    }
 }

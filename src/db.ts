@@ -1,9 +1,10 @@
 // src/db.ts
 import { IDBPDatabase, openDB } from 'idb';
+import { PlaybackLogEntry } from './types';
 
 const DB_NAME = 'roadic-db';
-const DB_VERSION = 2;
-const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles'];
+const DB_VERSION = 3; // Incremented version for new store
+const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles', 'playback_log'];
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -11,18 +12,31 @@ export const initDB = async () => {
     if (dbPromise) return dbPromise;
     dbPromise = openDB(DB_NAME, DB_VERSION, {
         upgrade(db, oldVersion) {
-            if (oldVersion < 2) {
-                // The old store 'fileSystemHandles' is no longer needed.
-                // The new store 'categorizedHandles' will be created.
+            // Create stores based on version increments for proper schema management
+            if (oldVersion < 1) {
+                if (!db.objectStoreNames.contains('library')) db.createObjectStore('library');
+                if (!db.objectStoreNames.contains('playlist')) db.createObjectStore('playlist');
+                if (!db.objectStoreNames.contains('cartwall')) db.createObjectStore('cartwall');
+                if (!db.objectStoreNames.contains('scheduler')) db.createObjectStore('scheduler');
+                if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
+            }
+             if (oldVersion < 2) {
                 if (db.objectStoreNames.contains('fileSystemHandles')) {
                     db.deleteObjectStore('fileSystemHandles');
                 }
-            }
-            STORE_NAMES.forEach(name => {
-                if (!db.objectStoreNames.contains(name)) {
-                    db.createObjectStore(name);
+                if (!db.objectStoreNames.contains('categorizedHandles')) {
+                    db.createObjectStore('categorizedHandles');
                 }
-            });
+            }
+             if (oldVersion < 3) {
+                if (!db.objectStoreNames.contains('playback_log')) {
+                    const logStore = db.createObjectStore('playback_log', { keyPath: 'id' });
+                    logStore.createIndex('timestamp', 'timestamp');
+                }
+            }
+            // REMOVED: The generic forEach loop was causing issues by attempting to re-create
+            // stores without proper configuration (like keyPath), leading to silent failures.
+            // The versioned upgrade blocks above are the correct way to handle schema changes.
         },
     });
     return dbPromise;
@@ -83,5 +97,32 @@ export async function clearStore(storeName: string): Promise<void> {
         await db.clear(storeName);
     } catch (error) {
         console.error(`Failed to clear store ${storeName}:`, error);
+    }
+}
+
+// --- LOGGING FUNCTIONS ---
+export async function addLogEntry(entry: Omit<PlaybackLogEntry, 'id' | 'timestamp'>): Promise<void> {
+    try {
+        const db = await initDB();
+        const timestamp = Date.now();
+        const fullEntry: PlaybackLogEntry = {
+            ...entry,
+            timestamp,
+            id: `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
+        };
+        await db.add('playback_log', fullEntry);
+    } catch (error) {
+        console.error("Failed to add log entry:", error);
+    }
+}
+
+export async function getLogsInRange(startDate: Date, endDate: Date): Promise<PlaybackLogEntry[]> {
+    try {
+        const db = await initDB();
+        const range = IDBKeyRange.bound(startDate.getTime(), endDate.getTime());
+        return await db.getAllFromIndex('playback_log', 'timestamp', range);
+    } catch (error) {
+        console.error("Failed to get logs in range:", error);
+        return [];
     }
 }

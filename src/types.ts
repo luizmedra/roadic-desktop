@@ -22,6 +22,20 @@ export interface AudioMetadata {
     album: string | null;
     title: string;
 }
+
+// --- LOGGING ---
+export interface PlaybackLogEntry {
+    id: string; // timestamp + random string
+    timestamp: number; // Date.now()
+    type: 'music' | 'vignette' | 'commercial' | 'cartwall' | 'stream' | 'other';
+    source: 'Playlist' | 'Cartwall';
+    name: string;
+    artist: string | null;
+    path: string;
+    duration: number;
+}
+
+
 // ... (o resto do seu arquivo types.ts continua exatamente igual abaixo)
 // --- APP UI TYPES ---
 export type LayoutMode = 'default' | 'playlist-focus' | 'live-focus' | 'minimal-playlist' | 'minimal-library';

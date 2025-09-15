@@ -1,0 +1,266 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { PlaybackLogEntry } from '../../types';
+import * as db from '../../db';
+import { Icon } from '../Icon';
+import { formatDuration } from '../../utils';
+
+// TIPOS DE DADOS PARA OS NOVOS RELATÓRIOS
+type ReportType = 'topArtists' | 'topTracks' | 'fullLog';
+
+interface ArtistReportItem {
+    artist: string;
+    count: number;
+}
+interface TrackReportItem {
+    name: string;
+    artist: string | null;
+    path: string; // Adicionado para uma chave única
+    count: number;
+}
+
+// Função para obter a data local no formato YYYY-MM-DD para evitar bugs de fuso horário
+const getLocalDateString = (date: Date): string => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
+
+export const ReportsModal = ({
+    isOpen,
+    onClose,
+}: {
+    isOpen: boolean;
+    onClose: () => void;
+}) => {
+    const [reportData, setReportData] = useState<any[]>([]);
+    const [reportType, setReportType] = useState<ReportType>('topArtists');
+    
+    const [startDate, setStartDate] = useState(() => getLocalDateString(new Date()));
+    const [endDate, setEndDate] = useState(() => getLocalDateString(new Date()));
+
+    const [isLoading, setIsLoading] = useState(false);
+    const [reportGenerated, setReportGenerated] = useState(false);
+    
+    const isDateRangeValid = new Date(startDate) <= new Date(endDate);
+
+    const fetchAndProcessLogs = useCallback(async () => {
+        if (!isDateRangeValid) return;
+        setIsLoading(true);
+        setReportGenerated(true);
+        try {
+            const [startY, startM, startD] = startDate.split('-').map(Number);
+            const start = new Date(startY, startM - 1, startD, 0, 0, 0, 0);
+
+            const [endY, endM, endD] = endDate.split('-').map(Number);
+            const end = new Date(endY, endM - 1, endD, 23, 59, 59, 999);
+            
+            const fetchedLogs = await db.getLogsInRange(start, end);
+
+            if (reportType === 'topArtists') {
+                const artistMap = new Map<string, number>();
+                fetchedLogs.forEach(log => {
+                    if (log.artist && log.type === 'music') {
+                        const artists = log.artist.split('/').map(a => a.trim());
+                        artists.forEach(artist => {
+                            artistMap.set(artist, (artistMap.get(artist) || 0) + 1);
+                        });
+                    }
+                });
+                const sortedArtists: ArtistReportItem[] = Array.from(artistMap.entries())
+                    .map(([artist, count]) => ({ artist, count }))
+                    .sort((a, b) => b.count - a.count);
+                setReportData(sortedArtists);
+
+            } else if (reportType === 'topTracks') {
+                const trackMap = new Map<string, TrackReportItem>();
+                fetchedLogs.forEach(log => {
+                    if (log.type === 'music') {
+                        const key = log.path;
+                        if (!trackMap.has(key)) {
+                            trackMap.set(key, { name: log.name, artist: log.artist, path: log.path, count: 0 });
+                        }
+                        trackMap.get(key)!.count += 1;
+                    }
+                });
+                 const sortedTracks: TrackReportItem[] = Array.from(trackMap.values())
+                    .sort((a, b) => b.count - a.count);
+                setReportData(sortedTracks);
+            } else { // fullLog
+                setReportData(fetchedLogs.sort((a, b) => b.timestamp - a.timestamp));
+            }
+
+        } catch (error) {
+            console.error("Failed to fetch logs:", error);
+            setReportData([]);
+        } finally {
+            setIsLoading(false);
+        }
+    }, [startDate, endDate, reportType, isDateRangeValid]);
+
+    useEffect(() => {
+        if (isOpen) {
+            setReportGenerated(false);
+            const today = getLocalDateString(new Date());
+            setStartDate(today);
+            setEndDate(today);
+            setReportType('topArtists');
+        }
+    }, [isOpen]);
+    
+    // --- CORREÇÃO: Função de impressão reintroduzida ---
+    const handlePrint = () => window.print();
+
+    const exportToCsv = () => {
+        if (reportData.length === 0) return;
+
+        let headers: string[] = [];
+        let rows: (string|number)[][] = [];
+        let filename = `relatorio_roadic_${startDate}_${endDate}.csv`;
+
+        if (reportType === 'topArtists') {
+            headers = ['#', 'Artista', 'Execuções'];
+            rows = (reportData as ArtistReportItem[]).map((item, index) => [
+                index + 1,
+                `"${item.artist.replace(/"/g, '""')}"`,
+                item.count
+            ]);
+            filename = `artistas_mais_tocados_${startDate}_${endDate}.csv`;
+        } else if (reportType === 'topTracks') {
+            headers = ['#', 'Música', 'Artista', 'Execuções'];
+            rows = (reportData as TrackReportItem[]).map((item, index) => [
+                index + 1,
+                `"${item.name.replace(/"/g, '""')}"`,
+                item.artist ? `"${item.artist.replace(/"/g, '""')}"` : '',
+                item.count
+            ]);
+            filename = `musicas_mais_tocadas_${startDate}_${endDate}.csv`;
+        }
+
+        if (headers.length === 0) return;
+
+        const csvContent = "data:text/csv;charset=utf-8," 
+            + headers.join(',') + '\n' 
+            + rows.map(e => e.join(',')).join('\n');
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement('a');
+        link.setAttribute('href', encodedUri);
+        link.setAttribute('download', filename);
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+
+    const renderTable = () => {
+        if (isLoading) {
+            return <div className="empty-placeholder"><div className="spinner"></div>Carregando...</div>;
+        }
+        if (!reportGenerated || reportData.length === 0) {
+             return <div className="empty-placeholder"><Icon name="search_off"/>{reportGenerated ? 'Nenhum registro encontrado.' : 'Gere um relatório para exibir os dados.'}</div>;
+        }
+
+        switch (reportType) {
+            case 'topArtists':
+                return (
+                    <table className="reports-table">
+                        <thead><tr><th>#</th><th>Artista</th><th>Execuções</th></tr></thead>
+                        <tbody>
+                            {(reportData as ArtistReportItem[]).map((item, index) => (
+                                <tr key={item.artist}><td>{index + 1}</td><td>{item.artist}</td><td>{item.count}</td></tr>
+                            ))}
+                        </tbody>
+                    </table>
+                );
+            case 'topTracks':
+                 return (
+                    <table className="reports-table">
+                        <thead><tr><th>#</th><th>Música</th><th>Artista</th><th>Execuções</th></tr></thead>
+                        <tbody>
+                            {(reportData as TrackReportItem[]).map((item, index) => (
+                                <tr key={item.path}><td>{index + 1}</td><td className="log-name-cell">{item.name}</td><td>{item.artist || '-'}</td><td>{item.count}</td></tr>
+                            ))}
+                        </tbody>
+                    </table>
+                );
+            case 'fullLog':
+                return (
+                     <table className="reports-table">
+                        <thead><tr><th>Data/Hora</th><th>Nome</th><th>Tipo</th><th>Duração</th></tr></thead>
+                        <tbody>
+                            {(reportData as PlaybackLogEntry[]).map(log => (
+                                <tr key={log.id}>
+                                    <td>{new Date(log.timestamp).toLocaleString('pt-BR')}</td>
+                                    <td className="log-name-cell">{log.name}</td>
+                                    <td><span className={`log-type-badge type-${log.type}`}>{log.type}</span></td>
+                                    <td>{formatDuration(log.duration)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                );
+            default:
+                return null;
+        }
+    };
+
+
+    return (
+        <div className="modal-overlay" onClick={onClose}>
+            <div className="modal-content reports-modal printable-report" onClick={(e) => e.stopPropagation()}>
+                
+                {/* --- NOVO: Cabeçalho que só aparece na impressão --- */}
+                <div className="printable-report-header">
+                    <h2>{
+                        reportType === 'topArtists' ? 'Relatório de Artistas Mais Tocados' :
+                        reportType === 'topTracks' ? 'Relatório de Músicas Mais Tocadas' :
+                        'Log de Reprodução Completo'
+                    }</h2>
+                    <p>Período de {startDate.split('-').reverse().join('/')} a {endDate.split('-').reverse().join('/')}</p>
+                </div>
+
+                <div className="modal-header">
+                    <h3><Icon name="analytics"/> Relatórios e Histórico</h3>
+                    <button onClick={onClose} className="close-button" aria-label="Fechar"><Icon name="close"/></button>
+                </div>
+                <div className="reports-modal-body">
+                    <div className="report-generator-controls">
+                        <div className="form-group">
+                            <label>Tipo de Relatório</label>
+                            <select value={reportType} onChange={e => setReportType(e.target.value as ReportType)}>
+                                <option value="topArtists">Artistas Mais Tocados</option>
+                                <option value="topTracks">Músicas Mais Tocadas</option>
+                                <option value="fullLog">Log de Reprodução Completo</option>
+                            </select>
+                        </div>
+                         <div className="form-group">
+                            <label htmlFor="report-start-date">Data de Início</label>
+                            <input type="date" id="report-start-date" value={startDate} onChange={e => setStartDate(e.target.value)} />
+                        </div>
+                        <div className="form-group">
+                            <label htmlFor="report-end-date">Data de Fim</label>
+                            <input type="date" id="report-end-date" value={endDate} onChange={e => setEndDate(e.target.value)} />
+                        </div>
+                        <button className="btn-confirm" onClick={fetchAndProcessLogs} disabled={isLoading || !isDateRangeValid}>
+                            {isLoading ? 'Gerando...' : 'Gerar Relatório'}
+                        </button>
+                    </div>
+
+                    <div className="reports-table-container">
+                        {renderTable()}
+                    </div>
+                </div>
+                 <div className="modal-footer">
+                    <button className="btn-secondary" onClick={handlePrint} disabled={reportData.length === 0 || isLoading}>
+                        <Icon name="print"/> Imprimir / Salvar PDF
+                    </button>
+                    <button className="btn-secondary" onClick={exportToCsv} disabled={reportData.length === 0 || isLoading || reportType === 'fullLog'}>
+                        <Icon name="download"/> Exportar (CSV)
+                    </button>
+                    <button className="btn-secondary" onClick={onClose}>Fechar</button>
+                </div>
+            </div>
+        </div>
+    );
+};
