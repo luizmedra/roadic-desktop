@@ -69,7 +69,13 @@ jobs:
       - name: Rodar build do projeto (se existir)
         if: env.has_build == 'true'
         run: npm run build
+        env:
+          GH_TOKEN: dummy_token
+
 
       - name: Aviso de ausência de build
         if: env.has_build == 'false'
         run: echo "⚠️ Nenhum script de build encontrado no package.json — etapa ignorada."
+        
+       
+
