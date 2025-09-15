@@ -17,26 +17,48 @@ jobs:
       - name: Configurar Node.js
         uses: actions/setup-node@v3
         with:
-          node-version: "18"
+          node-version: "20"
+          cache: "npm"
 
       - name: Instalar dependências
-        run: npm install
+        run: npm ci
 
-      - name: Rodar testes
+      # ------------------------
+      # TESTES (opcional)
+      # ------------------------
+      - name: Verificar se existe script de test
+        id: check_test
         run: |
-          if [ -f package.json ] && grep -q "\"test\":" package.json; then
-            npm test
+          if npm run | grep -q "test"; then
+            echo "has_test=true" >> $GITHUB_ENV
           else
-            echo "Sem testes definidos, pulando..."
+            echo "has_test=false" >> $GITHUB_ENV
           fi
 
-      - name: Build do projeto
+      - name: Rodar testes do projeto (se existir)
+        if: env.has_test == 'true'
+        run: npm test
+
+      - name: Aviso de ausência de testes
+        if: env.has_test == 'false'
+        run: echo "⚠️ Nenhum script de test encontrado no package.json — etapa ignorada."
+
+      # ------------------------
+      # BUILD (opcional)
+      # ------------------------
+      - name: Verificar se existe script de build
+        id: check_build
+        run: |
+          if npm run | grep -q "build"; then
+            echo "has_build=true" >> $GITHUB_ENV
+          else
+            echo "has_build=false" >> $GITHUB_ENV
+          fi
+
+      - name: Rodar build do projeto (se existir)
+        if: env.has_build == 'true'
         run: npm run build
 
-      - name: Deploy para Vercel
-        uses: amondnet/vercel-action@v20
-        with:
-          vercel-token: ${{ secrets.VERCEL_TOKEN }}
-          vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
-          vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
-          working-directory: ./
+      - name: Aviso de ausência de build
+        if: env.has_build == 'false'
+        run: echo "⚠️ Nenhum script de build encontrado no package.json — etapa ignorada."
