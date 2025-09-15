@@ -1263,12 +1263,16 @@ const App = () => {
     };
 
     // FIX: Replace 'aistudio.useMemo' with 'useMemo'
-    const trackFinishTime = useMemo(() => {
-        if (isPlaying && isFinite(duration) && duration > 0) {
-            return new Date(Date.now() + (duration - currentTime) * 1000);
+    const playlistFinishTime = useMemo(() => {
+        if (!isFinite(duration)) return null;
+        let totalRemainingSeconds = duration - currentTime;
+        for (let i = currentTrackIndex + 1; i < playlist.length; i++) {
+            if (isFinite(playlist[i].duration)) {
+                totalRemainingSeconds += playlist[i].duration;
+            }
         }
-        return null;
-    }, [isPlaying, duration, currentTime]);
+        return new Date(Date.now() + totalRemainingSeconds * 1000);
+    }, [currentTime, duration, currentTrackIndex, playlist]);
 
     const handleTrackEnd = () => {
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -1397,16 +1401,12 @@ const App = () => {
     }, [currentTime, isPlaying, currentTrack, currentTrackIndex, playlist, fadeSettings, volume, isMicActive, duckingEnabled, duckingVolume, handleNextTrack, repeatMode]);
 
     // FIX: Replace 'aistudio.useMemo' with 'useMemo'
-    const playlistFinishTime = useMemo(() => {
-        if (!isFinite(duration)) return null;
-        let totalRemainingSeconds = duration - currentTime;
-        for (let i = currentTrackIndex + 1; i < playlist.length; i++) {
-            if (isFinite(playlist[i].duration)) {
-                totalRemainingSeconds += playlist[i].duration;
-            }
+    const trackFinishTime = useMemo(() => {
+        if (isPlaying && isFinite(duration) && duration > 0) {
+            return new Date(Date.now() + (duration - currentTime) * 1000);
         }
-        return new Date(Date.now() + totalRemainingSeconds * 1000);
-    }, [currentTime, duration, currentTrackIndex, playlist]);
+        return null;
+    }, [isPlaying, duration, currentTime]);
 
     // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const scanForDuplicatesAndPrompt = useCallback((originalPlaylist: PlaylistItem[], newItems: PlaylistItem[]) => {
@@ -2063,6 +2063,12 @@ const App = () => {
             setSchedulerEvents(prev => 
                 prev.map(e => e.id === eventToSave.id ? eventToSave : e)
             );
+            // BUG FIX: When an event is edited, update its 'last ran' time to now.
+            // This prevents the scheduler from re-triggering all past repetitions for the current day.
+            setSchedulerLastRan(prev => ({
+                ...prev,
+                [eventToSave.id]: Math.floor(Date.now() / 60000)
+            }));
         } else { // It's a new event
             const newEvent = { ...eventToSave, id: `evt_${Date.now()}` };
             setSchedulerEvents(prev => [...prev, newEvent]);
