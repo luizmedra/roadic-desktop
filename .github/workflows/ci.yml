@@ -20,11 +20,22 @@ jobs:
           node-version: "20"
           cache: "npm"
 
-      - name: Instalar dependências
-        run: npm ci
+      - name: Instalar dependências (preferir ci, cair para install se precisar)
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            echo "⚠️ Sem package-lock.json — usando npm install"
+            npm install
+          fi
+
+      - name: Rebuild de dependências nativas
+        run: |
+          npm rebuild
+          npm install rollup --force
 
       # ------------------------
-      # TESTES (opcional)
+      # TESTES
       # ------------------------
       - name: Verificar se existe script de test
         id: check_test
@@ -44,7 +55,7 @@ jobs:
         run: echo "⚠️ Nenhum script de test encontrado no package.json — etapa ignorada."
 
       # ------------------------
-      # BUILD (opcional)
+      # BUILD
       # ------------------------
       - name: Verificar se existe script de build
         id: check_build
