@@ -10,61 +10,92 @@ const __dirname = path.dirname(__filename);
 
 function startProxyServer() {
   const wss = new WebSocketServer({ port: 8080 });
-  console.log('[Proxy Interno] Servidor WebSocket rodando na porta 8080');
+  
+  wss.on('listening', () => {
+    console.log('[Proxy] Servidor WebSocket rodando na porta 8080');
+  });
+
+  wss.on('error', (err) => {
+    console.error('[Proxy] Erro no WebSocket Server:', err);
+    dialog.showErrorBox(
+      'Erro Crítico no Proxy de Transmissão',
+      `Não foi possível iniciar o servidor interno na porta 8080. Verifique se a porta não está em uso por outro programa e reinicie o ROADIC.\n\nDetalhes: ${err.message}`
+    );
+  });
 
   wss.on('connection', ws => {
-    console.log('[Proxy Interno] Cliente (Frontend) conectado.');
+    console.log('[Proxy] Cliente (Frontend) conectado.');
     let icecastSocket = null;
+
+    const closeConnections = () => {
+        if (icecastSocket) {
+            icecastSocket.destroy();
+            icecastSocket = null;
+        }
+    };
 
     ws.on('message', message => {
         const messageAsString = message.toString();
+        
+        try {
+            const { type, data } = JSON.parse(messageAsString);
 
-        if (!icecastSocket) {
-            try {
-                const { type, data } = JSON.parse(messageAsString);
-                if (type === 'headers') {
-                    console.log(`[Proxy Interno] Conectando ao Icecast em ${data.address}:${data.port}...`);
-                    icecastSocket = new net.Socket();
+            if (type === 'start') {
+                console.log(`[Proxy] Recebido comando 'start'. Conectando a ${data.address}:${data.port}...`);
+                icecastSocket = new net.Socket();
 
-                    icecastSocket.connect(data.port, data.address, () => {
-                        console.log('[Proxy Interno] Conectado ao Icecast. Enviando cabeçalhos SOURCE.');
-                        const headers = [
-                            `SOURCE ${data.mountOrSid} ICE/1.0`,
-                            `Authorization: Basic ${Buffer.from(`source:${data.password}`).toString('base64')}`,
-                            // --- LINHA ALTERADA ---
-                            // Trocamos nosso nome personalizado por um nome comum que o servidor deve reconhecer.
-                            'User-Agent: butt/0.1.20',
-                            // --- FIM DA ALTERAÇÃO ---
-                            `ice-name: ${data.stationName}`,
-                            `ice-genre: ${data.stationGenre}`,
-                            `ice-url: ${data.stationUrl}`,
-                            'Content-Type: audio/mpeg',
-                            `ice-pub: 1`,
-                            `ice-br: ${data.bitrate}`,
-                            `ice-samplerate: ${data.sampleRate}`,
-                            '\r\n'
-                        ];
-                        icecastSocket.write(headers.join('\r\n'));
-                    });
+                icecastSocket.connect(data.port, data.address, () => {
+                    console.log('[Proxy] Conectado ao servidor de streaming. Enviando cabeçalhos...');
+                    
+                    const headers = [
+                        `SOURCE ${data.mountOrSid} ICE/1.0`,
+                        `Authorization: Basic ${Buffer.from(`source:${data.password}`).toString('base64')}`,
+                        'User-Agent: butt/0.1.20',
+                        `ice-name: ${data.stationName}`,
+                        `ice-genre: ${data.stationGenre}`,
+                        `ice-url: ${data.stationUrl}`,
+                        'Content-Type: audio/mpeg',
+                        `ice-pub: 1`,
+                        `ice-br: ${data.bitrate}`,
+                        `ice-samplerate: ${data.sampleRate}`,
+                        '\r\n'
+                    ];
+                    icecastSocket.write(headers.join('\r\n'));
+                });
 
-                    icecastSocket.on('data', (data) => {
-                        console.log(`[Proxy Interno] Resposta do Icecast: ${data.toString()}`);
-                    });
+                icecastSocket.on('data', (responseData) => {
+                    const response = responseData.toString();
+                    console.log(`[Proxy] Resposta do Servidor: ${response.trim()}`);
+                    
+                    if (response.includes('HTTP/1.0 200 OK')) {
+                        console.log('[Proxy] Handshake bem-sucedido. Sinalizando para o frontend iniciar o envio de áudio.');
+                        ws.send(JSON.stringify({ type: 'connected' }));
+                    } else {
+                        console.error('[Proxy] Servidor retornou uma resposta inesperada ou de erro.');
+                        const errorMessage = response.trim().split('\n')[0] || 'Falha na autenticação';
+                        ws.send(JSON.stringify({ type: 'error', message: errorMessage }));
+                        closeConnections();
+                    }
+                });
 
-                    icecastSocket.on('close', () => {
-                        console.log('[Proxy Interno] Conexão com o Icecast fechada.');
-                        ws.close();
-                    });
+                icecastSocket.on('close', () => {
+                    console.log('[Proxy] Conexão com o servidor de streaming fechada.');
+                    ws.close();
+                });
 
-                    icecastSocket.on('error', (err) => {
-                        console.error('[Proxy Interno] Erro no socket do Icecast:', err.message);
-                        ws.close();
-                    });
-                }
-            } catch (e) {
-                console.warn("[Proxy Interno] Mensagem inicial não era JSON de headers. Ignorando.");
+                icecastSocket.on('error', (err) => {
+                    console.error('[Proxy] Erro no socket do servidor:', err.message);
+                    ws.send(JSON.stringify({ type: 'error', message: err.code || 'Erro de conexão' }));
+                    closeConnections();
+                });
+
+            } else if (type === 'stop') {
+                console.log('[Proxy] Recebido comando "stop". Fechando conexão.');
+                closeConnections();
             }
-        } else {
+
+        } catch (e) {
+            // Se não for um comando JSON, são os dados de áudio
             if (icecastSocket && icecastSocket.writable) {
                 icecastSocket.write(message);
             }
@@ -72,10 +103,8 @@ function startProxyServer() {
     });
 
     ws.on('close', () => {
-        console.log('[Proxy Interno] Cliente (Frontend) desconectado.');
-        if (icecastSocket) {
-            icecastSocket.destroy();
-        }
+        console.log('[Proxy] Cliente (Frontend) desconectado.');
+        closeConnections();
     });
   });
 }

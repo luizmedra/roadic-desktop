@@ -852,6 +852,19 @@ const App = () => {
             return false;
         }
 
+        const findCategoryForPath = (path: string): string | null => {
+            const normalizedPath = normPath(path);
+            for (const [category, rootNodes] of Object.entries(libraryTree)) {
+                const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
+                for (const rootNode of nodesToCheck) {
+                    if (normalizedPath.startsWith(normPath(rootNode.path))) {
+                        return category;
+                    }
+                }
+            }
+            return null;
+        };
+
         setPlaylist(p => p.map((item, idx) => idx === placeholderIndex ? { ...item, isResolving: true } : item));
 
         let newItems: PlaylistItem[] = [];
@@ -925,7 +938,6 @@ const App = () => {
         } else if (schedulerEvent.action === 'carregar_playlist' || schedulerEvent.action === 'bloco_comercial') {
             try {
                 const eventData = schedulerEvent as (CarregarPlaylistEvent | BlocoComercialEvent);
-                // FIX: Add check to ensure parsed JSON content is an array.
                 const parsedContent = JSON.parse(eventData.playlistContent);
                 if (!Array.isArray(parsedContent)) {
                     console.error("Parsed playlist content is not an array:", parsedContent);
@@ -937,8 +949,21 @@ const App = () => {
                 const resolvedItems = await Promise.all(
                     (parsedContent as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (pItem) => {
                         const node = findNodeByPath(pItem.path, libraryTree);
-                        // FIX: Prioritize the type from the playlist file itself (e.g., for vignettes inside commercial blocks).
-                        const itemType = pItem.type || (schedulerEvent.action === 'bloco_comercial' ? 'commercial' : 'music');
+                        
+                        let itemType: 'music' | 'vignette' | 'commercial' = 'music'; // Default
+                        if (node) {
+                            const category = findCategoryForPath(node.path);
+                            if (category === 'Spots Comerciais') {
+                                itemType = 'commercial';
+                            } else if (category && VIGNETTE_CATEGORIES.includes(category)) {
+                                itemType = 'vignette';
+                            } else {
+                                itemType = pItem.type || 'music'; // Fallback to saved type if not a special category
+                            }
+                        } else {
+                            itemType = pItem.type || 'music'; // Fallback for offline files
+                        }
+
                         if (node && node.file) {
                             const duration = await getAudioDuration(node.file);
                             const metadata = extractMetadataFromPath(node.path, node.name);
@@ -959,7 +984,6 @@ const App = () => {
             } catch (e) { console.error("Error resolving playlist event:", e); }
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-             // FIX: The variable 'config' was not defined. Use 'teaserConfig' which was parsed from the event.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -1495,10 +1519,16 @@ const App = () => {
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
             const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : fileNode.name;
             const sourceFolderPath = fileNode.path.includes('/') ? fileNode.path.substring(0, fileNode.path.lastIndexOf('/')) : fileNode.path;
+            
+            let finalItemType: 'music' | 'vignette' | 'commercial' = itemType;
+            if (category === 'Spots Comerciais') {
+                finalItemType = 'commercial';
+            }
+
             return {
                 id: `${fileNode.path}-${Date.now()}-${Math.random()}`, name, duration,
                 formattedDuration: formatDuration(duration),
-                file: fileNode.file, path: fileNode.path, type: itemType,
+                file: fileNode.file, path: fileNode.path, type: finalItemType,
                 artist: metadata.artist, album: metadata.album,
                 sourceFolderPath,
             };
