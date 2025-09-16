@@ -74,6 +74,9 @@ declare global {
         showSaveFilePicker(options?: FilePickerOptions): Promise<FileSystemFileHandle>;
         showDirectoryPicker(options?: object): Promise<FileSystemDirectoryHandle>;
     }
+
+    // FIX: Define lamejs as a global variable for TypeScript. This ensures it's available app-wide.
+    var lamejs: any;
 }
 
 // This export statement makes the file a module.

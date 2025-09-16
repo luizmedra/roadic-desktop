@@ -116,61 +116,34 @@ const toFileURL = (filePath: string): string | null => {
 };
 
 const App = () => {
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isLoading, setIsLoading] = useState(true);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isHydrated, setIsHydrated] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [activeTheme, setActiveTheme] = useState('dark-theme');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [layoutMode, setLayoutMode] = useState<LayoutMode>('default');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [libraryTree, setLibraryTree] = useState<LibraryTree>({});
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [categorizedHandles, setCategorizedHandles] = useState<Map<string, FileSystemDirectoryHandle[]>>(new Map());
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [currentTrackIndex, setCurrentTrackIndex] = useState(-1);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isPlaying, setIsPlaying] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [currentTime, setCurrentTime] = useState(0);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [duration, setDuration] = useState(0);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [volume, setVolume] = useState(1);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [autoPlay, setAutoPlay] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [repeatMode, setRepeatMode] = useState<'off' | 'one' | 'all'>('off');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [playedTracks, setPlayedTracks] = useState<Set<string>>(new Set());
     
     // Modal States
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isVignetteModalOpen, setIsVignetteModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isSchedulerModalOpen, setIsSchedulerModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isOptionsModalOpen, setIsOptionsModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isLayoutModalOpen, setIsLayoutModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isFadeOptionsModalOpen, setIsFadeOptionsModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isTransmissaoModalOpen, setIsTransmissaoModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isGeneratorModalOpen, setIsGeneratorModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isTeaserModalOpen, setIsTeaserModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isStreamModalOpen, setIsStreamModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isLibraryManagerOpen, setIsLibraryManagerOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isTickerOptionsModalOpen, setIsTickerOptionsModalOpen] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isRepetitionRulesModalOpen, setIsRepetitionRulesModalOpen] = useState(false);
     const [isCategorySelectionOpen, setIsCategorySelectionOpen] = useState(false);
     const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
@@ -178,19 +151,12 @@ const App = () => {
 
 
     // Data and Config States
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [schedulerEvents, setSchedulerEvents] = useState<SchedulerEvent[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [schedulerLastRan, setSchedulerLastRan] = useState<Record<string, number>>({});
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [encoders, setEncoders] = useState<Encoder[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [openWeatherApiKey, setOpenWeatherApiKey] = useState('646c68dc178a72ff1dc7582ad7ab94cd');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ enabled: true, overlap: 6, fadeOut: 3, minDuration: 15 });
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
         enabled: false,
         repeatArtistEnabled: true,
@@ -201,214 +167,221 @@ const App = () => {
         repeatAlbumMinutes: 120,
         compareAlbumsSameArtistOnly: true,
     });
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [cartPads, setCartPads] = useState<CartPadType[]>(() =>
         Array.from({ length: 16 }, (_, i) => ({
             num: i + 1, key: CARTWALL_KEYS[i] || '', name: `Pad ${i + 1}`, file: null, path: null, isPlaying: false,
             totalDuration: 0, currentTime: 0, color: CARTWALL_COLORS[i % CARTWALL_COLORS.length], isOffline: false,
         }))
     );
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [cartObjectUrls, setCartObjectUrls] = useState<Record<number, string>>({});
     
     // UI Interaction States
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [confirmation, setConfirmation] = useState<ConfirmationState | null>(null);
 
     // Ticker State
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [tickerModules, setTickerModules] = useState<TickerModule[]>(DEFAULT_TICKER_MODULES);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [tickerItems, setTickerItems] = useState<TickerItem[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [rssFeedUrl, setRssFeedUrl] = useState('');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [rssHeadlines, setRssHeadlines] = useState<string[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [currentRssIndex, setCurrentRssIndex] = useState(0);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [currencyRates, setCurrencyRates] = useState<string>('');
 
     // Mic and Ducking State
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isMicActive, setIsMicActive] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isDucking, setIsDucking] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [selectedInput, setSelectedInput] = useState<string>('');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [selectedOutput, setSelectedOutput] = useState<string>('');
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [monitoringEnabled, setMonitoringEnabled] = useState(true);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [duckingEnabled, setDuckingEnabled] = useState(true);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [compressorEnabled, setCompressorEnabled] = useState(true);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [duckingVolume, setDuckingVolume] = useState<number>(0.1);
 
     // Voz do Brasil State
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [isVozBrasilActive, setIsVozBrasilActive] = useState(false);
-    // FIX: Replace 'aistudio.useState' with 'useState'
     const [vozBrasilRemainingTime, setVozBrasilRemainingTime] = useState(0);
 
     // --- NEW: State for subcategories ---
     const [categoryForSubcategorization, setCategoryForSubcategorization] = useState<string | null>(null);
     const [folderSubcategoryMap, setFolderSubcategoryMap] = useState<Record<string, string>>({}); // root folder name -> subcategory
+    
+    // --- LIFTED STATE: Broadcasting ---
+    const [isBroadcasting, setIsBroadcasting] = useState(false);
+
 
     // --- Refs ---
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const playlistLoadInputRef = useRef<HTMLInputElement>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const cartAudioRefs = useRef<(HTMLAudioElement | null)[]>([]);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const cartSourceNodeRefs = useRef<(MediaElementAudioSourceNode | null)[]>([]);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const micStreamRef = useRef<MediaStream | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const micAudioRef = useRef<HTMLAudioElement>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const cartObjectUrlsRef = useRef(cartObjectUrls);
     cartObjectUrlsRef.current = cartObjectUrls;
 
 
     // Fade Engine Refs
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const audioRefA = useRef<HTMLAudioElement>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const audioRefB = useRef<HTMLAudioElement>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const playerPathRefA = useRef<string | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const playerPathRefB = useRef<string | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const activePlayerRef = useRef<'a' | 'b'>('a');
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const isTransitioningRef = useRef(false);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const silenceStartTimeRef = useRef<number | null>(null);
 
     // Voz do Brasil Refs
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const vozBrasilAudioRef = useRef<HTMLAudioElement>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const preVozBrasilStateRef = useRef({ wasPlaying: false, trackIndex: -1 });
 
-    // Transmission Engine Refs
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
+    // --- START: NEW AUDIO GRAPH REFS ---
     const audioContextRef = useRef<AudioContext | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
     const masterAnalyserNodeRef = useRef<AnalyserNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const playerSourceNodeRefA = useRef<MediaElementAudioSourceNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const playerSourceNodeRefB = useRef<MediaElementAudioSourceNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const vozBrasilSourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const micSourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const playerGainNodeRefA = useRef<GainNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const playerGainNodeRefB = useRef<GainNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const cartwallGainNodeRef = useRef<GainNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const vozBrasilGainNodeRef = useRef<GainNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const masterMixBusRef = useRef<GainNode | null>(null);
-    // FIX: Replace 'aistudio.useRef' with 'useRef'
-    const micCompressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
     
+    // Source Nodes (unchanged)
+    const playerSourceNodeRefA = useRef<MediaElementAudioSourceNode | null>(null);
+    const playerSourceNodeRefB = useRef<MediaElementAudioSourceNode | null>(null);
+    const cartSourceNodeRefs = useRef<(MediaElementAudioSourceNode | null)[]>([]);
+    const vozBrasilSourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
+    const micSourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+    
+    // Mix Buses
+    const broadcastMixBusRef = useRef<GainNode | null>(null); // For streaming encoder
+    const monitorMixBusRef = useRef<GainNode | null>(null);   // For local headphones/speakers
+    
+    // Gain Nodes for MONITOR path
+    const monitorPlayerGainNodeRefA = useRef<GainNode | null>(null);
+    const monitorPlayerGainNodeRefB = useRef<GainNode | null>(null);
+    const monitorCartwallGainNodeRef = useRef<GainNode | null>(null);
+    const monitorVozBrasilGainNodeRef = useRef<GainNode | null>(null);
+
+    // Mic processing
+    const micCompressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
+    const micMonitorGainNodeRef = useRef<GainNode | null>(null);
+    // --- END: NEW AUDIO GRAPH REFS ---
+    
+    // --- BROADCASTING REFS (REFACTORED) ---
+    const webSocketRef = useRef<WebSocket | null>(null);
+    const audioWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
+    const mp3EncoderRef = useRef<any>(null); // DEFINITIVE FIX: Ref for LAME encoder instance
+    const encodersRef = useRef(encoders);
+    useEffect(() => {
+        encodersRef.current = encoders;
+    }, [encoders]);
+
+
     // --- Custom Hooks ---
     const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ openWeatherApiKey });
     
-    // START: ==================== ALTERAÇÃO PRINCIPAL ====================
-    // A função ensureAudioContext agora é responsável por criar e configurar o áudio
+    // START: ==================== CORREÇÃO DA ARQUITETURA DE ÁUDIO ====================
     const ensureAudioContext = useCallback(() => {
-        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
-            audioContextRef.current.resume();
+        if (audioContextRef.current) {
+            if (audioContextRef.current.state === 'suspended') {
+                audioContextRef.current.resume();
+            }
+            return;
         }
+    
+        console.log("Inicializando AudioContext com arquitetura de barramento duplo corrigida.");
+        const context = new (window.AudioContext || (window as any).webkitAudioContext)();
+        audioContextRef.current = context;
+    
+        // --- BARRAMENTOS PRINCIPAIS ---
+        // Barramento de Transmissão (Broadcast): para o encoder/streaming
+        const broadcastMixBus = context.createGain();
+        broadcastMixBus.gain.value = 1.0;
+        broadcastMixBusRef.current = broadcastMixBus;
 
-        // Se o AudioContext ainda não existe, crie e configure tudo!
-        if (!audioContextRef.current) {
-            console.log("Inicializando AudioContext e gráfico de áudio...");
-            const context = new (window.AudioContext || (window as any).webkitAudioContext)();
-            audioContextRef.current = context;
-
-            const masterAnalyser = context.createAnalyser();
-            masterAnalyser.smoothingTimeConstant = 0.8;
-            masterAnalyser.fftSize = 256;
-            masterAnalyserNodeRef.current = masterAnalyser;
-
-            const compressor = context.createDynamicsCompressor();
-            compressor.threshold.setValueAtTime(-50, context.currentTime);
-            compressor.knee.setValueAtTime(40, context.currentTime);
-            compressor.ratio.setValueAtTime(12, context.currentTime);
-            compressor.attack.setValueAtTime(0, context.currentTime);
-            compressor.release.setValueAtTime(0.25, context.currentTime);
-            micCompressorNodeRef.current = compressor;
-            
-            const masterMixBus = context.createGain();
-            masterMixBusRef.current = masterMixBus;
-            
-            masterMixBus.connect(context.destination);
-            masterMixBus.connect(masterAnalyser);
-            
-            if (audioRefA.current) {
-                const sourceA = context.createMediaElementSource(audioRefA.current);
-                playerSourceNodeRefA.current = sourceA;
-                const gainA = context.createGain();
-                playerGainNodeRefA.current = gainA;
-                sourceA.connect(gainA).connect(masterMixBus);
-            }
-            if (audioRefB.current) {
-                const sourceB = context.createMediaElementSource(audioRefB.current);
-                playerSourceNodeRefB.current = sourceB;
-                const gainB = context.createGain();
-                playerGainNodeRefB.current = gainB;
-                sourceB.connect(gainB).connect(masterMixBus);
-            }
-            if (vozBrasilAudioRef.current) {
-                const sourceVoz = context.createMediaElementSource(vozBrasilAudioRef.current);
-                vozBrasilSourceNodeRef.current = sourceVoz;
-                const gainVoz = context.createGain();
-                vozBrasilGainNodeRef.current = gainVoz;
-                sourceVoz.connect(gainVoz);
-                gainVoz.connect(masterMixBus);
-            }
-
-            const cartwallGain = context.createGain();
-            cartwallGainNodeRef.current = cartwallGain;
-            cartwallGain.connect(masterMixBus);
-            
-            // BÔNUS: Conecta as fontes do cartwall de forma proativa
-            cartAudioRefs.current.forEach((audioEl, index) => {
-                if (audioEl && !cartSourceNodeRefs.current[index]) {
-                     try {
-                        const source = context.createMediaElementSource(audioEl);
-                        source.connect(cartwallGainNodeRef.current!);
-                        cartSourceNodeRefs.current[index] = source;
-                    } catch (e) {
-                         if (!(e instanceof DOMException && e.name === 'InvalidStateError')) {
-                            console.error("Erro ao criar a fonte de áudio inicial do cartwall:", e);
-                        }
+        // --- FIX: Keep the broadcast bus "alive" by connecting it to the destination through a muted gain node. ---
+        // This ensures the analyser (and later, the script processor) receives audio data, as browsers
+        // may stop processing audio graph branches that don't lead to an audible output.
+        const mutedGain = context.createGain();
+        mutedGain.gain.value = 0.0;
+        broadcastMixBus.connect(mutedGain);
+        mutedGain.connect(context.destination);
+        // --- END FIX ---
+    
+        // Barramento de Monitoramento (Monitor): para os alto-falantes locais
+        const monitorMixBus = context.createGain();
+        monitorMixBus.gain.value = 1.0; // Volume principal do monitor, o slider do player controla os ganhos de entrada
+        monitorMixBusRef.current = monitorMixBus;
+        monitorMixBus.connect(context.destination);
+    
+        // --- ANÁLISE DE SINAL ---
+        // O Analyser escuta APENAS o barramento de transmissão
+        const masterAnalyser = context.createAnalyser();
+        masterAnalyser.smoothingTimeConstant = 0.8;
+        masterAnalyser.fftSize = 256;
+        masterAnalyserNodeRef.current = masterAnalyser;
+        broadcastMixBus.connect(masterAnalyser);
+    
+        // --- PROCESSAMENTO DE MICROFONE ---
+        const compressor = context.createDynamicsCompressor();
+        compressor.threshold.setValueAtTime(-50, context.currentTime);
+        compressor.knee.setValueAtTime(40, context.currentTime);
+        compressor.ratio.setValueAtTime(12, context.currentTime);
+        compressor.attack.setValueAtTime(0, context.currentTime);
+        compressor.release.setValueAtTime(0.25, context.currentTime);
+        micCompressorNodeRef.current = compressor;
+        // Nó de ganho para o monitor do microfone
+        const micMonitorGain = context.createGain();
+        micMonitorGain.gain.value = 0.0; // Inicia mudo
+        micMonitorGainNodeRef.current = micMonitorGain;
+        micMonitorGain.connect(monitorMixBus);
+    
+        // --- FONTES DE ÁUDIO ---
+        const setupSourceWithDualOutput = (audioEl: HTMLAudioElement, sourceRef: React.MutableRefObject<MediaElementAudioSourceNode | null>, monitorGainRef: React.MutableRefObject<GainNode | null>) => {
+            if (!audioEl) return;
+            // Evita criar a fonte múltiplas vezes para o mesmo elemento
+            if (sourceRef.current) return;
+            const source = context.createMediaElementSource(audioEl);
+            sourceRef.current = source;
+    
+            // Caminho para o Broadcast (volume fixo em 100%)
+            const broadcastGain = context.createGain();
+            broadcastGain.gain.value = 1.0;
+            source.connect(broadcastGain);
+            broadcastGain.connect(broadcastMixBus);
+    
+            // Caminho para o Monitor (volume controlado pela UI)
+            const monitorGain = context.createGain();
+            monitorGainRef.current = monitorGain; // Salva a referência para controle posterior
+            source.connect(monitorGain);
+            monitorGain.connect(monitorMixBus);
+        };
+    
+        setupSourceWithDualOutput(audioRefA.current!, playerSourceNodeRefA, monitorPlayerGainNodeRefA);
+        setupSourceWithDualOutput(audioRefB.current!, playerSourceNodeRefB, monitorPlayerGainNodeRefB);
+        setupSourceWithDualOutput(vozBrasilAudioRef.current!, vozBrasilSourceNodeRef, monitorVozBrasilGainNodeRef);
+    
+        // --- CARTWALL ---
+        const monitorCartwallGain = context.createGain();
+        monitorCartwallGainNodeRef.current = monitorCartwallGain;
+        monitorCartwallGain.connect(monitorMixBus);
+    
+        cartAudioRefs.current.forEach((audioEl, index) => {
+            if (audioEl && !cartSourceNodeRefs.current[index]) {
+                try {
+                    const source = context.createMediaElementSource(audioEl);
+                    cartSourceNodeRefs.current[index] = source;
+                    
+                    // Caminho para o Broadcast (volume fixo)
+                    const broadcastGainCart = context.createGain();
+                    broadcastGainCart.gain.value = 1.0;
+                    source.connect(broadcastGainCart);
+                    broadcastGainCart.connect(broadcastMixBus);
+    
+                    // Caminho para o Monitor (volume variável através do nó de ganho do cartwall)
+                    source.connect(monitorCartwallGain);
+                } catch (e) {
+                     if (!(e instanceof DOMException && e.name === 'InvalidStateError')) {
+                        console.error("Erro ao criar a fonte de áudio do cartwall:", e);
                     }
                 }
-            });
-        }
+            }
+        });
     }, []);
-    // END: ==================== ALTERAÇÃO PRINCIPAL ====================
+    // END: ==================== CORREÇÃO DA ARQUITETURA DE ÁUDIO ====================
 
 
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const handleStop = useCallback(() => {
         setIsPlaying(false);
         setAutoPlay(false);
@@ -424,8 +397,7 @@ const App = () => {
         schedulerLastRan, setSchedulerLastRan,
     });
 
-    // --- DB Persistence: Load on mount ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
+    // DB Persistence: Load on mount
     useEffect(() => {
         const loadData = async () => {
             await db.initDB();
@@ -485,7 +457,6 @@ const App = () => {
             
             if (loadedHandlesData.length > 0) {
                 const storedHandles = new Map<string, FileSystemDirectoryHandle[]>();
-                // FIX: Add type check for IndexedDB keys to ensure they are strings.
                 for (let i = 0; i < loadedHandlesData.length; i++) {
                     const key = loadedHandleKeys[i];
                     if (typeof key === 'string') {
@@ -503,7 +474,6 @@ const App = () => {
     }, []);
 
     // --- DB Persistence: Save on change ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { 
         if (!isLoading) {
             // Filter out transient items before saving
@@ -511,42 +481,25 @@ const App = () => {
             db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlistToSave));
         }
     }, [playlist, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('cartwall', 'mainCartwall', stripFileObjects(cartPads)); }, [cartPads, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('scheduler', 'mainScheduler', schedulerEvents); }, [schedulerEvents, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'schedulerLastRan', schedulerLastRan); }, [schedulerLastRan, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'activeTheme', activeTheme); }, [activeTheme, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'layoutMode', layoutMode); }, [layoutMode, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'volume', volume); }, [volume, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'fadeSettings', fadeSettings); }, [fadeSettings, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'duckingEnabled', duckingEnabled); }, [duckingEnabled, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'monitoringEnabled', monitoringEnabled); }, [monitoringEnabled, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'tickerModules', tickerModules); }, [tickerModules, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading]);
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { if (!isLoading) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading]);
 
     // Cleanup for Object URLs on unmount
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         return () => {
             Object.values(cartObjectUrlsRef.current).forEach(url => URL.revokeObjectURL(url));
@@ -554,7 +507,6 @@ const App = () => {
     }, []);
 
     // --- Theme ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => { document.body.className = activeTheme; }, [activeTheme]);
     
     // --- Audio Engine Initialization ---
@@ -571,56 +523,68 @@ const App = () => {
     }, [isMicActive, isAnyCartPadPlaying]);
 
     useEffect(() => {
-        const gainA = playerGainNodeRefA.current;
-        const gainB = playerGainNodeRefB.current;
-        const gainVoz = vozBrasilGainNodeRef.current;
-        const gainCartwall = cartwallGainNodeRef.current;
+        const gainA = monitorPlayerGainNodeRefA.current;
+        const gainB = monitorPlayerGainNodeRefB.current;
+        const gainVoz = monitorVozBrasilGainNodeRef.current;
+        const gainCartwall = monitorCartwallGainNodeRef.current;
         
         const targetPlayerVolume = isDucking && duckingEnabled ? duckingVolume : volume;
 
         if (gainA) gainA.gain.value = targetPlayerVolume;
         if (gainB) gainB.gain.value = targetPlayerVolume;
-        if (gainVoz) gainVoz.gain.value = volume; // Voz do Brasil is never ducked
-        if (gainCartwall) gainCartwall.gain.value = volume; // Cartwall audio respects main volume but isn't ducked
+        // Voz do Brasil e Cartwall usam o volume principal no monitor, sem ducking
+        if (gainVoz) gainVoz.gain.value = volume; 
+        if (gainCartwall) gainCartwall.gain.value = volume;
 
     }, [volume, isDucking, duckingEnabled, duckingVolume]);
 
     // --- Mic Source Connection ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const context = audioContextRef.current;
-        const masterMix = masterMixBusRef.current;
+        const broadcastBus = broadcastMixBusRef.current;
         const compressor = micCompressorNodeRef.current;
+        const monitorGain = micMonitorGainNodeRef.current;
     
-        // Cleanup function: always disconnect
         const cleanup = () => {
             if (micSourceNodeRef.current) {
-                micSourceNodeRef.current.disconnect();
+                try { micSourceNodeRef.current.disconnect(); } catch (e) {}
                 micSourceNodeRef.current = null;
             }
             if (compressor) {
-                try { compressor.disconnect(); } catch (e) { /* ignore if not connected */ }
+                try { compressor.disconnect(); } catch (e) {}
             }
         };
     
-        if (isMicActive && micStreamRef.current && context && masterMix && compressor) {
+        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain) {
             const source = context.createMediaStreamSource(micStreamRef.current);
             micSourceNodeRef.current = source;
             
+            const mainProcessor = compressorEnabled ? compressor : source;
             if (compressorEnabled) {
                 source.connect(compressor);
-                compressor.connect(masterMix);
-            } else {
-                source.connect(masterMix);
             }
+            
+            // Conecta ao barramento de transmissão SEMPRE
+            mainProcessor.connect(broadcastBus);
+            
+            // Conecta ao barramento de monitoramento APENAS se ativado
+            mainProcessor.connect(monitorGain);
         }
         
         return cleanup;
-    }, [isMicActive, compressorEnabled]);
+    }, [isMicActive, compressorEnabled, micStreamRef.current]);
+
+    // ATUALIZAÇÃO DO MONITOR DO MICROFONE
+    useEffect(() => {
+        const monitorGain = micMonitorGainNodeRef.current;
+        if (monitorGain) {
+            // Usa o ganho para controlar o monitoramento, evitando reconexões
+            monitorGain.gain.value = (isMicActive && monitoringEnabled) ? 1.0 : 0.0;
+        }
+    }, [isMicActive, monitoringEnabled]);
 
     const currentTrack = playlist[currentTrackIndex] || null;
     
-    // FIX: Refactor handleNextTrack to correctly skip duplicate/played tracks.
     const handleNextTrack = useCallback((isManualSkip = false) => {
         if (isTransitioningRef.current && !isManualSkip) return;
     
@@ -686,7 +650,6 @@ const App = () => {
     
     }, [playlist, currentTrackIndex, playedTracks, repeatMode, handleStop]);
     
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const handleStopVozDoBrasil = useCallback(() => {
         if (vozBrasilAudioRef.current) {
             vozBrasilAudioRef.current.pause();
@@ -702,7 +665,6 @@ const App = () => {
     }, [handleNextTrack]);
 
     // Timer for Voz do Brasil
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         if (!isVozBrasilActive) return;
 
@@ -719,7 +681,6 @@ const App = () => {
         return () => clearInterval(timerId);
     }, [isVozBrasilActive, handleStopVozDoBrasil]);
 
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const handleVozBrasilError = useCallback((e: React.SyntheticEvent<HTMLAudioElement, Event>) => {
         if (isVozBrasilActive) {
             console.error("Voz do Brasil stream error:", e);
@@ -735,7 +696,6 @@ const App = () => {
         }
     }, [handleStopVozDoBrasil, isVozBrasilActive]);
     
-    // FIX: Define handleStartVozDoBrasil to initiate the 'Voz do Brasil' stream.
     const handleStartVozDoBrasil = useCallback(() => {
         ensureAudioContext();
         // Stop current playback if any
@@ -757,7 +717,6 @@ const App = () => {
         }
     }, [isPlaying, currentTrackIndex, handleVozBrasilError, ensureAudioContext]);
 
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const generateTeaserItems = useCallback(async (config: TeaserConfig, playlistSnapshot: PlaylistItem[], snapshotIndex: number): Promise<PlaylistItem[]> => {
         const {
             openingVignettePath, closingVignettePath, lookAheadCount,
@@ -840,7 +799,6 @@ const App = () => {
     }, [libraryTree]);
 
     // --- Placeholder Resolution Logic ---
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const resolvePlaceholderAtIndex = useCallback(async (placeholderIndex: number): Promise<boolean> => {
         const placeholder = playlist[placeholderIndex];
         if (!placeholder || (placeholder.type !== 'event_placeholder' && placeholder.type !== 'bloco_comercial_placeholder') || placeholder.isResolving) {
@@ -883,7 +841,6 @@ const App = () => {
             };
             
             const categoryName = schedulerEvent.action === 'hora_certa' ? 'Hora Certa' : 'Temperatura';
-            // FIX: Correctly handle library structure with potential subcategories.
             const categoryContent = libraryTree[categoryName];
             const allNodesInCategory = categoryContent
                 ? Array.isArray(categoryContent)
@@ -958,7 +915,7 @@ const App = () => {
                             } else if (category && VIGNETTE_CATEGORIES.includes(category)) {
                                 itemType = 'vignette';
                             } else {
-                                itemType = pItem.type || 'music'; // Fallback to saved type if not a special category
+                                itemType = pItem.type || (category === 'Músicas' ? 'music' : 'vignette');
                             }
                         } else {
                             itemType = pItem.type || 'music'; // Fallback for offline files
@@ -984,6 +941,7 @@ const App = () => {
             } catch (e) { console.error("Error resolving playlist event:", e); }
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
+             // FIX: The `config` variable was not defined here. It should be `teaserConfig`.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -1015,7 +973,6 @@ const App = () => {
     }, [playlist, libraryTree, weather, generateTeaserItems, handleStartVozDoBrasil]);
     
     // --- Main Playback Logic (useLayoutEffect for timing-critical updates) ---
-    // FIX: Replace 'aistudio.useLayoutEffect' with 'useLayoutEffect'
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
@@ -1046,7 +1003,6 @@ const App = () => {
                     activePlayerPathRef.current = currentTrack.path;
                 }
             } else {
-                 // --- Fallback Electron: tentar tocar via caminho absoluto usando file:// ---
                  if (currentTrack.path && typeof currentTrack.path === 'string') {
                      const fileUrl = toFileURL(currentTrack.path);
                      if (fileUrl) {
@@ -1140,8 +1096,6 @@ const App = () => {
         ensureAudioContext();
         if (playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
     
-        // Correctly reset playback history without affecting duplicate flags.
-        // Marks everything BEFORE the selected track as played.
         const newPlayedTracks = new Set<string>();
         for (let i = 0; i < index; i++) {
             newPlayedTracks.add(playlist[i].id);
@@ -1194,7 +1148,6 @@ const App = () => {
                     }
                 });
 
-                // Shuffle only the music tracks
                 for (let i = musicToShuffle.length - 1; i > 0; i--) {
                     const j = Math.floor(Math.random() * (i + 1));
                     [musicToShuffle[i], musicToShuffle[j]] = [musicToShuffle[j], musicToShuffle[i]];
@@ -1231,7 +1184,6 @@ const App = () => {
                         [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
                     }
                 } else {
-                    // Shuffle within each group
                     groups.forEach(group => {
                         for (let i = group.length - 1; i > 0; i--) {
                             const j = Math.floor(Math.random() * (i + 1));
@@ -1284,7 +1236,6 @@ const App = () => {
         const audio = e.currentTarget;
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
     
-        // Only update state if the event is from the currently active player
         if (audio === activeAudio) {
             if (currentTrack?.isSnippet) {
                 const { snippetStartTime = 0, snippetPlayDuration = 0 } = currentTrack;
@@ -1296,7 +1247,6 @@ const App = () => {
         }
     };
 
-    // FIX: Replace 'aistudio.useMemo' with 'useMemo'
     const playlistFinishTime = useMemo(() => {
         if (!isFinite(duration)) return null;
         let totalRemainingSeconds = duration - currentTime;
@@ -1320,7 +1270,6 @@ const App = () => {
     };
 
     // --- FADE & SILENCE DETECTION ENGINE ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream) {
@@ -1328,8 +1277,6 @@ const App = () => {
             return;
         }
     
-        // FIX: If repeat one is on, do not trigger fade or silence detection.
-        // Let the `onEnded` event handle the loop.
         if (repeatMode === 'one') {
             return;
         }
@@ -1338,7 +1285,6 @@ const App = () => {
         if (activeAudio.duration > 30) {
             const timeUntilEnd = activeAudio.duration - activeAudio.currentTime;
             if (timeUntilEnd < 15) { // Check only in the last 15 seconds
-                // FIX: The per-player analyser was removed. Use the single master analyser for all checks.
                 const activeAnalyser = masterAnalyserNodeRef.current;
                 if (activeAnalyser) {
                     const bufferLength = activeAnalyser.frequencyBinCount;
@@ -1375,7 +1321,6 @@ const App = () => {
         // 2. Fade Transition Logic
         if (!fadeSettings.enabled || isTransitioningRef.current) return;
         
-        // Rule: Only fade between music tracks
         if (currentTrack?.type !== 'music' || currentTrack.isSnippet) return;
         if (activeAudio.duration < fadeSettings.minDuration) return;
 
@@ -1387,15 +1332,13 @@ const App = () => {
         
         const nextTrack = playlist[nextIndex];
 
-        // Rule: Don't fade into a short track or a non-music track
         if (nextTrack.type !== 'music' || nextTrack.isSnippet || nextTrack.duration < fadeSettings.minDuration) return;
 
-        // --- All conditions met, start transition ---
         isTransitioningRef.current = true;
         
         const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
-        const activeGain = activePlayerRef.current === 'a' ? playerGainNodeRefA.current : playerGainNodeRefB.current;
-        const inactiveGain = activePlayerRef.current === 'a' ? playerGainNodeRefB.current : playerGainNodeRefA.current;
+        const activeMonitorGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
+        const inactiveMonitorGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
         
         if (inactiveAudio && nextTrack.file) {
             inactiveAudio.src = URL.createObjectURL(nextTrack.file);
@@ -1405,13 +1348,18 @@ const App = () => {
         
         const now = audioContextRef.current!.currentTime;
         const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
-        activeGain?.gain.cancelScheduledValues(now);
-        activeGain?.gain.setValueAtTime(activeGain.gain.value, now);
-        activeGain?.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
+        
+        if (activeMonitorGain) {
+            activeMonitorGain.gain.cancelScheduledValues(now);
+            activeMonitorGain.gain.setValueAtTime(activeMonitorGain.gain.value, now);
+            activeMonitorGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
+        }
 
-        inactiveGain?.gain.cancelScheduledValues(now);
-        inactiveGain?.gain.setValueAtTime(0, now);
-        inactiveGain?.gain.linearRampToValueAtTime(isMicActive && duckingEnabled ? duckingVolume : volume, now + fadeOutDuration);
+        if (inactiveMonitorGain) {
+            inactiveMonitorGain.gain.cancelScheduledValues(now);
+            inactiveMonitorGain.gain.setValueAtTime(0, now);
+            inactiveMonitorGain.gain.linearRampToValueAtTime(isMicActive && duckingEnabled ? duckingVolume : volume, now + fadeOutDuration);
+        }
         
         setTimeout(() => {
             if (activeAudio) {
@@ -1419,10 +1367,10 @@ const App = () => {
                 activeAudio.currentTime = 0;
             }
             
-            const targetVolume = isMicActive && duckingEnabled ? duckingVolume : volume;
-            if (activeGain) {
-                activeGain.gain.cancelScheduledValues(audioContextRef.current!.currentTime);
-                activeGain.gain.setValueAtTime(targetVolume, audioContextRef.current!.currentTime);
+            if (activeMonitorGain) {
+                const targetVolume = isMicActive && duckingEnabled ? duckingVolume : volume;
+                activeMonitorGain.gain.cancelScheduledValues(audioContextRef.current!.currentTime);
+                activeMonitorGain.gain.setValueAtTime(targetVolume, audioContextRef.current!.currentTime);
             }
             
             setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
@@ -1434,7 +1382,6 @@ const App = () => {
         
     }, [currentTime, isPlaying, currentTrack, currentTrackIndex, playlist, fadeSettings, volume, isMicActive, duckingEnabled, duckingVolume, handleNextTrack, repeatMode]);
 
-    // FIX: Replace 'aistudio.useMemo' with 'useMemo'
     const trackFinishTime = useMemo(() => {
         if (isPlaying && isFinite(duration) && duration > 0) {
             return new Date(Date.now() + (duration - currentTime) * 1000);
@@ -1442,7 +1389,6 @@ const App = () => {
         return null;
     }, [isPlaying, duration, currentTime]);
 
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const scanForDuplicatesAndPrompt = useCallback((originalPlaylist: PlaylistItem[], newItems: PlaylistItem[]) => {
         const existingArtists = new Set<string>();
         originalPlaylist.forEach(item => {
@@ -1494,7 +1440,6 @@ const App = () => {
         }
     }, []);
 
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, index: number) => {
         const path = dataTransfer.getData('application/x-roadic-node-path');
         const nodeType = dataTransfer.getData('application/x-roadic-node-type');
@@ -1538,7 +1483,6 @@ const App = () => {
 
         if (newItems.length === 0) return;
 
-        // Simplified check for single file drop: check if exact path already exists.
         if (nodeType === 'file') {
             const item = newItems[0];
             const doesPathExist = playlist.some(pItem => normPath(pItem.path) === normPath(item.path));
@@ -1621,7 +1565,6 @@ const App = () => {
 
     // --- Insert Vignettes ---
     const handleInsertVignettes = async (vignetteFolder: FileNode, frequency: number) => {
-        // Determine the part of the playlist to process
         const startIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
         const untouchedPart = playlist.slice(0, startIndex);
         const toProcessPart = playlist.slice(startIndex);
@@ -1676,7 +1619,6 @@ const App = () => {
     };
     
     // --- Library Management & Hydration ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         if (isLoading) return;
         if (isHydrated) return;
@@ -1719,7 +1661,6 @@ const App = () => {
                              musicSubcategories[subcategory].push(errorNode);
                         }
                     }
-                    // --- CORREÇÃO: Ordenar pastas dentro de cada subcategoria de música ---
                     for (const subcategory in musicSubcategories) {
                         musicSubcategories[subcategory].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
                     }
@@ -1748,7 +1689,6 @@ const App = () => {
                         }
                     }
                     if (categoryNodes.length > 0) {
-                        // --- CORREÇÃO: Ordenar pastas para todas as outras categorias ---
                         categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
                         newTree[category] = categoryNodes;
                     }
@@ -1870,7 +1810,6 @@ const App = () => {
          setIsHydrated(false);
     };
 
-    // FIX: Add callback for handling permission requests from the Library component.
     const handleRequestPermission = useCallback(async (node: FileNode) => {
         const pathParts = normPath(node.path).split('/').filter(Boolean);
         if (pathParts.length === 0) return;
@@ -1911,7 +1850,6 @@ const App = () => {
         
         let actions: { id: string, label: string, icon: string, type?: 'destructive' }[] = [];
         
-        // Playlist Item Context Menu
         if (target && typeof target === 'object' && 'id' in target && 'formattedDuration' in target) {
             const item = target as PlaylistItem;
             const isActuallyPlayed = playedTracks.has(item.id);
@@ -1929,13 +1867,11 @@ const App = () => {
                 actions.push({ id: 'mark_as_played', label: 'Marcar como Executada', icon: 'playlist_add_check' });
                 actions.push({ id: 'delete_from_playlist', label: 'Remover da Playlist', icon: 'delete', type: 'destructive' });
             }
-        // Cartwall Pad Context Menu
         } else if (target && typeof target === 'object' && 'num' in target && 'key' in target) {
             const pad = target as CartPadType;
             if (pad.file) {
                  actions.push({ id: 'clear_cart_pad', label: 'Limpar Pad', icon: 'delete', type: 'destructive' });
             }
-        // Library Folder Context Menu
         } else if (target && typeof target === 'object' && 'path' in target && !('id' in target)) {
             actions.push({ id: 'remove_from_library', label: 'Desconectar Pasta da Biblioteca', icon: 'link_off', type: 'destructive' });
         } else {
@@ -2061,7 +1997,6 @@ const App = () => {
         setContextMenu(null);
     };
     
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const closeMenu = () => setContextMenu(null);
         window.addEventListener('click', closeMenu);
@@ -2110,7 +2045,6 @@ const App = () => {
         reader.onload = async (event) => {
             try {
                 const content = event.target?.result as string;
-                // FIX: Add check to ensure loaded playlist content is an array.
                 const loadedItems = JSON.parse(content);
                 if (!Array.isArray(loadedItems)) {
                     throw new Error("Playlist file is not a valid JSON array.");
@@ -2167,8 +2101,6 @@ const App = () => {
             setSchedulerEvents(prev => 
                 prev.map(e => e.id === eventToSave.id ? eventToSave : e)
             );
-            // BUG FIX: When an event is edited, update its 'last ran' time to now.
-            // This prevents the scheduler from re-triggering all past repetitions for the current day.
             setSchedulerLastRan(prev => ({
                 ...prev,
                 [eventToSave.id]: Math.floor(Date.now() / 60000)
@@ -2176,9 +2108,6 @@ const App = () => {
         } else { // It's a new event
             const newEvent = { ...eventToSave, id: `evt_${Date.now()}` };
             setSchedulerEvents(prev => [...prev, newEvent]);
-            // By marking the event as "run" for the current minute, we prevent the scheduler
-            // from immediately triggering it if its time has already passed today. This
-            // ensures it only runs on the next future scheduled occurrence.
             setSchedulerLastRan(prev => ({
                 ...prev,
                 [newEvent.id]: Math.floor(Date.now() / 60000)
@@ -2202,7 +2131,6 @@ const App = () => {
     const findCategoryForPath = (path: string): string | null => {
         const normalizedPath = normPath(path);
         for (const [category, rootNodes] of Object.entries(libraryTree)) {
-            // FIX: Handle both FileNode[] and MusicSubcategories
             const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes).flat();
             for (const rootNode of nodesToCheck) {
                 if (normalizedPath.startsWith(normPath(rootNode.path))) {
@@ -2222,20 +2150,20 @@ const App = () => {
         
         if (!pad.file || !audio || !context) return;
         
-        // Log the cartwall playback
         db.addLogEntry({
             source: 'Cartwall',
             type: 'cartwall',
             name: pad.name,
             path: pad.path || 'N/A',
-            artist: null, // Cartwall items typically don't have artist info readily available
+            artist: null, 
             duration: pad.totalDuration
         });
         
         if (!cartSourceNodeRefs.current[padIndex]) {
             try {
                 const source = context.createMediaElementSource(audio);
-                source.connect(cartwallGainNodeRef.current!);
+                source.connect(broadcastMixBusRef.current!); // Connect to broadcast
+                source.connect(monitorCartwallGainNodeRef.current!); // Connect to monitor
                 cartSourceNodeRefs.current[padIndex] = source;
             } catch (e) {
                 if (!(e instanceof DOMException && e.name === 'InvalidStateError')) {
@@ -2285,7 +2213,6 @@ const App = () => {
         }
     };
     
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const interval = setInterval(() => {
             setCartPads(prev => prev.map((pad, index) => {
@@ -2299,7 +2226,6 @@ const App = () => {
         return () => clearInterval(interval);
     }, []);
     
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             const target = e.target as HTMLElement;
@@ -2321,7 +2247,6 @@ const App = () => {
 
 
     // --- Mic Controls ---
-    // FIX: Replace 'aistudio.useCallback' with 'useCallback'
     const getMediaDevices = useCallback(async () => {
         try {
             const devices = await navigator.mediaDevices.enumerateDevices();
@@ -2336,7 +2261,6 @@ const App = () => {
         }
     }, [selectedInput, selectedOutput]);
 
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         navigator.mediaDevices.addEventListener('devicechange', getMediaDevices);
         getMediaDevices();
@@ -2362,41 +2286,150 @@ const App = () => {
             }
         }
     };
-
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
-    useEffect(() => {
-        const audioEl = micAudioRef.current;
-        if (audioEl) {
-            try {
-                if ('setSinkId' in audioEl && (audioEl as any).setSinkId) {
-                    (audioEl as any).setSinkId(selectedOutput)
-                        .catch((err: any) => console.warn("Failed to set mic monitor sinkId:", err));
-                }
-            } catch (err) {
-                 console.warn("setSinkId is not supported on this browser.");
-            }
     
-            if (isMicActive && micStreamRef.current) {
-                if (audioEl.srcObject !== micStreamRef.current) {
-                    audioEl.srcObject = micStreamRef.current;
-                    audioEl.play().catch(e => {
-                        if (e.name !== 'AbortError') {
-                            console.error("Mic monitor play error:", e);
-                        }
-                    });
-                }
-                // Directly control the muted state based on the monitoring toggle
-                audioEl.muted = !monitoringEnabled;
-            } else {
-                // If mic is off, ensure it's silent and stream is cleared.
-                audioEl.srcObject = null;
-                audioEl.muted = true;
+    // --- LIFTED BROADCASTING LOGIC (DEFINITIVE FIX with LAME.js) ---
+    const handleToggleBroadcast = useCallback(async (activate: boolean) => {
+        const activeEncoder = encoders.find(e => e.enabled);
+    
+        // --- Deactivating ---
+        if (!activate || !activeEncoder) {
+            console.log('[Broadcast] Deactivating broadcast.');
+            setIsBroadcasting(false);
+            if (audioWorkletNodeRef.current) {
+                audioWorkletNodeRef.current.port.onmessage = null;
+                audioWorkletNodeRef.current.disconnect();
+                audioWorkletNodeRef.current = null;
             }
+            if (webSocketRef.current) {
+                if (webSocketRef.current.readyState === WebSocket.OPEN && mp3EncoderRef.current) {
+                    const finalMp3Data = mp3EncoderRef.current.flush();
+                    if (finalMp3Data.length > 0) {
+                        try { webSocketRef.current.send(finalMp3Data); } catch(e) { console.warn("Error sending flush data on close", e); }
+                    }
+                }
+                webSocketRef.current.close();
+                webSocketRef.current = null;
+            }
+            mp3EncoderRef.current = null;
+            setEncoders(prev => prev.map(enc => ({ ...enc, status: 'inactive', statusMessage: 'Desativado' })));
+            return;
         }
-    }, [selectedOutput, monitoringEnabled, isMicActive]);
     
+        // --- Activating ---
+        console.log('[Broadcast] Activating broadcast for encoder:', activeEncoder.name);
+        ensureAudioContext();
+        const context = audioContextRef.current;
+        if (!context || context.state === 'closed') {
+            console.error('[Broadcast] AudioContext not available.');
+            setConfirmation({ title: "Erro de Áudio", message: "O motor de áudio não está pronto. Tente reiniciar a aplicação.", isAlert: true, onConfirm: () => setConfirmation(null) });
+            return;
+        }
+        if (context.state === 'suspended') {
+            await context.resume();
+        }
+    
+        setIsBroadcasting(true);
+        setEncoders(prev => prev.map(enc => enc.id === activeEncoder.id ? { ...enc, status: 'connecting', statusMessage: 'Conectando...' } : enc));
+    
+        const proxyUrl = `ws://localhost:8080/`;
+        const ws = new WebSocket(proxyUrl);
+        webSocketRef.current = ws;
+    
+        ws.onopen = async () => {
+            try {
+                console.log("[Broadcast] WebSocket to proxy opened. Sending headers.");
+                const headers = {
+                    serverType: activeEncoder.serverType, address: activeEncoder.address, port: activeEncoder.port,
+                    mountOrSid: activeEncoder.mountOrSid, password: activeEncoder.password, bitrate: activeEncoder.bitrate,
+                    sampleRate: context.sampleRate, stationName: activeEncoder.stationName, stationDescription: activeEncoder.stationDescription,
+                    stationGenre: activeEncoder.stationGenre, stationUrl: activeEncoder.stationUrl,
+                };
+                ws.send(JSON.stringify({ type: 'headers', data: headers }));
+                
+                console.log("[Broadcast] Initializing LAME MP3 encoder.");
+                mp3EncoderRef.current = new lamejs.Mp3Encoder(1, context.sampleRate, activeEncoder.bitrate);
+    
+                console.log("[Broadcast] Setting up AudioWorklet.");
+                await context.audioWorklet.addModule('encoder-processor.js');
+                const workletNode = new AudioWorkletNode(context, 'encoder-processor');
+                audioWorkletNodeRef.current = workletNode;
+    
+                workletNode.port.onmessage = (event) => {
+                    if (ws.readyState === WebSocket.OPEN && mp3EncoderRef.current && event.data.type === 'pcm') {
+                        const pcmFloat32 = event.data.data;
+                        if (pcmFloat32 && pcmFloat32.length > 0) {
+                            const pcmInt16 = new Int16Array(pcmFloat32.length);
+                            for (let i = 0; i < pcmFloat32.length; i++) {
+                                const s = Math.max(-1, Math.min(1, pcmFloat32[i]));
+                                pcmInt16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                            }
+                            
+                            const mp3Data = mp3EncoderRef.current.encodeBuffer(pcmInt16);
+                            if (mp3Data.length > 0) {
+                                ws.send(mp3Data); // Send the Int8Array directly
+                            }
+                        }
+                    }
+                };
+    
+                broadcastMixBusRef.current?.connect(workletNode);
+                console.log("[Broadcast] Audio graph connected. Streaming is active.");
+                setEncoders(prev => prev.map(enc => enc.id === activeEncoder.id ? { ...enc, status: 'active', statusMessage: 'Ativo' } : enc));
+            
+            } catch (err) {
+                 console.error("[Broadcast] Error during setup:", err);
+                 const errorMessage = err instanceof Error ? err.message : String(err);
+                 setConfirmation({
+                     title: "Erro de Transmissão",
+                     message: `Não foi possível iniciar o processador de áudio. Erro: ${errorMessage}`,
+                     isAlert: true,
+                     onConfirm: () => setConfirmation(null),
+                 });
+                 handleToggleBroadcast(false);
+            }
+        };
+    
+        ws.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type === 'proxy_error') {
+                    console.error('[Broadcast] Received error from proxy:', data.message);
+                    setConfirmation({
+                        title: "Erro de Transmissão",
+                        message: `O servidor proxy retornou um erro: ${data.message}`,
+                        isAlert: true,
+                        onConfirm: () => setConfirmation(null),
+                    });
+                    handleToggleBroadcast(false);
+                }
+            } catch (e) {
+                console.warn("[Broadcast] Received non-JSON message from proxy, likely a server response:", event.data);
+            }
+        };
+    
+        ws.onerror = (event) => {
+            console.error("[Broadcast] WebSocket Error:", event);
+            setConfirmation({
+                title: "Erro de Transmissão",
+                message: "Não foi possível conectar ao servidor de proxy interno (WebSocket). Verifique se o aplicativo foi reiniciado e nenhuma outra aplicação está usando a porta 8080.",
+                isAlert: true,
+                onConfirm: () => setConfirmation(null),
+            });
+            handleToggleBroadcast(false);
+        };
+    
+        ws.onclose = (event) => {
+            console.log(`[Broadcast] WebSocket to proxy closed. Code: ${event.code}, Reason: ${event.reason}`);
+            // Apenas desative se a intenção não era parar.
+            if (isBroadcasting) {
+                handleToggleBroadcast(false);
+            }
+        };
+    
+    }, [encoders, isBroadcasting, ensureAudioContext]);
+
+
     // --- Ticker Logic ---
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const moduleEnabled = tickerModules.find(m => m.id === 'rss')?.enabled;
         if (!rssFeedUrl || !moduleEnabled) {
@@ -2426,7 +2459,6 @@ const App = () => {
         return () => clearInterval(intervalId);
     }, [rssFeedUrl, tickerModules]);
 
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         if (rssHeadlines.length === 0) return;
         const intervalId = setInterval(() => {
@@ -2435,7 +2467,6 @@ const App = () => {
         return () => clearInterval(intervalId);
     }, [rssHeadlines]);
 
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const moduleEnabled = tickerModules.find(m => m.id === 'currencies')?.enabled;
         if (!exchangeRateApiKey || !moduleEnabled) {
@@ -2465,7 +2496,6 @@ const App = () => {
         return () => clearInterval(intervalId);
     }, [exchangeRateApiKey, tickerModules]);
 
-    // FIX: Replace 'aistudio.useEffect' with 'useEffect'
     useEffect(() => {
         const isEnabled = tickerModules.some(m => m.enabled);
         if (!isEnabled) {
@@ -2506,7 +2536,6 @@ const App = () => {
             <audio ref={audioRefA} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
             <audio ref={audioRefB} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
             <audio ref={vozBrasilAudioRef} onError={handleVozBrasilError} crossOrigin="anonymous"></audio>
-            <audio ref={micAudioRef}></audio>
             {cartPads.map((pad, index) => (
                 <audio 
                     key={pad.num} 
@@ -2654,7 +2683,7 @@ const App = () => {
             {isOptionsModalOpen && <OptionsModal isOpen={isOptionsModalOpen} onClose={() => setIsOptionsModalOpen(false)} duckingVolume={duckingVolume} onDuckingVolumeChange={setDuckingVolume} openWeatherApiKey={openWeatherApiKey} onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey} exchangeRateApiKey={exchangeRateApiKey} onExchangeRateApiKeyUpdate={setExchangeRateApiKey} rssFeedUrl={rssFeedUrl} onRssFeedUrlUpdate={setRssFeedUrl} setConfirmation={setConfirmation} />}
             {isLayoutModalOpen && <LayoutModal isOpen={isLayoutModalOpen} onClose={() => setIsLayoutModalOpen(false)} currentLayout={layoutMode} onSelectLayout={setLayoutMode} />}
             {isFadeOptionsModalOpen && <FadeOptionsModal isOpen={isFadeOptionsModalOpen} onClose={() => setIsFadeOptionsModalOpen(false)} settings={fadeSettings} onSettingsChange={setFadeSettings} />}
-            {isTransmissaoModalOpen && <TransmissaoModal isOpen={isTransmissaoModalOpen} onClose={() => setIsTransmissaoModalOpen(false)} encoders={encoders} setEncoders={setEncoders} analyserNode={masterAnalyserNodeRef.current} setConfirmation={setConfirmation} />}
+            {isTransmissaoModalOpen && <TransmissaoModal isOpen={isTransmissaoModalOpen} onClose={() => setIsTransmissaoModalOpen(false)} encoders={encoders} setEncoders={setEncoders} analyserNode={masterAnalyserNodeRef.current} setConfirmation={setConfirmation} isBroadcasting={isBroadcasting} onToggleBroadcast={handleToggleBroadcast} />}
             {isGeneratorModalOpen && <PlaylistGeneratorModal isOpen={isGeneratorModalOpen} onClose={() => setIsGeneratorModalOpen(false)} libraryTree={libraryTree} setConfirmation={setConfirmation} />}
             {isTeaserModalOpen && <TeaserModal isOpen={isTeaserModalOpen} onClose={() => setIsTeaserModalOpen(false)} onInsertTeaser={async (config) => {
                 const items = await generateTeaserItems(config, playlist, currentTrackIndex + 1);

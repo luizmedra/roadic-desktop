@@ -227,6 +227,3 @@ export interface RepetitionRules {
     repeatAlbumMinutes: number;
     compareAlbumsSameArtistOnly: boolean;
 }
-
-// --- CORREÇÃO DE SINTAXE E MUDANÇA PARA LAMEJS GLOBAL ---
-declare const lamejs: any;

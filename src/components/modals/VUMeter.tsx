@@ -3,21 +3,27 @@ import React, { useRef, useEffect, useState } from 'react';
 export const VUMeter = ({ analyserNode, isBroadcasting }: { analyserNode: AnalyserNode | null, isBroadcasting: boolean }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [dbValue, setDbValue] = useState(-Infinity);
+    // FIX: Initialize useRef with null to provide the expected initial value argument.
+    const animationFrameIdRef = useRef<number | null>(null);
 
     useEffect(() => {
         const canvas = canvasRef.current;
         if (!analyserNode || !canvas || !isBroadcasting) {
+            // Cleanup and reset view when not active
+            if (animationFrameIdRef.current) {
+                cancelAnimationFrame(animationFrameIdRef.current);
+            }
             if (canvas) {
-                 const ctx = canvas.getContext('2d');
-                 if (ctx) {
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
                     ctx.clearRect(0, 0, canvas.width, canvas.height);
                     const bars = 20;
                     const barWidth = canvas.width / bars;
                     ctx.fillStyle = 'var(--bg-tertiary)';
-                    for(let i=0; i < bars; i++) {
+                    for (let i = 0; i < bars; i++) {
                         ctx.fillRect(i * barWidth, 0, barWidth - 2, canvas.height);
                     }
-                 }
+                }
             }
             setDbValue(-Infinity);
             return;
@@ -27,31 +33,46 @@ export const VUMeter = ({ analyserNode, isBroadcasting }: { analyserNode: Analys
         if (!ctx) return;
 
         analyserNode.fftSize = 256;
-        const bufferLength = analyserNode.frequencyBinCount;
+        const bufferLength = analyserNode.fftSize;
         const dataArray = new Uint8Array(bufferLength);
-        let animationFrameId: number;
+        
+        // State for smoothing the dB value
+        let smoothedDb = -Infinity;
 
         const draw = () => {
-            animationFrameId = requestAnimationFrame(draw);
-            analyserNode.getByteFrequencyData(dataArray);
+            animationFrameIdRef.current = requestAnimationFrame(draw);
+            analyserNode.getByteTimeDomainData(dataArray);
 
-            let sum = 0;
+            let peak = 0.0;
             for (let i = 0; i < bufferLength; i++) {
-                const value = dataArray[i] / 128.0;
-                sum += value * value;
+                const value = Math.abs(dataArray[i] - 128) / 128.0;
+                if (value > peak) {
+                    peak = value;
+                }
             }
-            const rms = Math.sqrt(sum / bufferLength);
-            const db = 20 * Math.log10(rms + 1e-9);
-            setDbValue(db);
+            
+            const currentDb = 20 * Math.log10(peak + 1e-9);
+
+            // Apply smoothing to the dB value for a less jerky display
+            if (smoothedDb === -Infinity) {
+                smoothedDb = currentDb;
+            } else {
+                smoothedDb = smoothedDb * 0.9 + currentDb * 0.1;
+            }
+            
+            // Only update React state if the visible value changes, to reduce re-renders
+            if (Math.abs(smoothedDb - dbValue) > 0.1 || (smoothedDb === -Infinity && dbValue !== -Infinity)) {
+                 setDbValue(smoothedDb);
+            }
 
             ctx.clearRect(0, 0, canvas.width, canvas.height);
 
             const bars = 20;
             const barWidth = canvas.width / bars;
-            const dbRange = 60;
-            const activeBars = Math.round(((db + dbRange) / dbRange) * bars);
+            const dbRange = 60; // Map -60dB to 0dB
+            const activeBars = Math.round(((smoothedDb + dbRange) / dbRange) * bars);
             
-            for(let i=0; i < bars; i++) {
+            for(let i = 0; i < bars; i++) {
                 if(i < activeBars) {
                      if (i < bars * 0.6) ctx.fillStyle = 'var(--accent-green)';
                      else if (i < bars * 0.85) ctx.fillStyle = '#f59e0b';
@@ -66,12 +87,14 @@ export const VUMeter = ({ analyserNode, isBroadcasting }: { analyserNode: Analys
         draw();
 
         return () => {
-            cancelAnimationFrame(animationFrameId);
+            if (animationFrameIdRef.current) {
+                cancelAnimationFrame(animationFrameIdRef.current);
+            }
         };
-    }, [analyserNode, isBroadcasting]);
+    }, [analyserNode, isBroadcasting, dbValue]); // dbValue is included to manage state updates
 
     const displayDb = dbValue > -60 ? dbValue.toFixed(1) : '-INF';
-    const isClipping = dbValue >= 0;
+    const isClipping = dbValue >= -0.1;
 
     return (
         <div className="vu-meter-container">

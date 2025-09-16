@@ -10,101 +10,158 @@ const __dirname = path.dirname(__filename);
 
 function startProxyServer() {
   const wss = new WebSocketServer({ port: 8080 });
-  
+
   wss.on('listening', () => {
-    console.log('[Proxy] Servidor WebSocket rodando na porta 8080');
+    console.log('[Proxy] Servidor WebSocket está escutando na porta 8080');
   });
 
   wss.on('error', (err) => {
-    console.error('[Proxy] Erro no WebSocket Server:', err);
+    console.error('[Proxy] Erro no Servidor WebSocket:', err);
     dialog.showErrorBox(
-      'Erro Crítico no Proxy de Transmissão',
-      `Não foi possível iniciar o servidor interno na porta 8080. Verifique se a porta não está em uso por outro programa e reinicie o ROADIC.\n\nDetalhes: ${err.message}`
+      'Erro no Servidor Proxy',
+      `Não foi possível iniciar o proxy interno na porta 8080. Verifique se a porta está em uso.\n\nDetalhes: ${err.message}`
     );
   });
 
   wss.on('connection', ws => {
-    console.log('[Proxy] Cliente (Frontend) conectado.');
-    let icecastSocket = null;
+    console.log('[Proxy] Cliente do frontend conectado ao proxy.');
+    let tcpSocket = null;
+    let isStreaming = false;
 
-    const closeConnections = () => {
-        if (icecastSocket) {
-            icecastSocket.destroy();
-            icecastSocket = null;
-        }
+    const cleanup = (reason) => {
+      if (tcpSocket) {
+        console.log(`[Proxy] Fechando conexão TCP com servidor de streaming. Razão: ${reason}`);
+        tcpSocket.destroy();
+        tcpSocket = null;
+      }
+      isStreaming = false;
     };
 
     ws.on('message', message => {
-        const messageAsString = message.toString();
-        
+      // A primeira mensagem DEVE ser um objeto de configuração JSON
+      if (!isStreaming) {
+        let config;
         try {
-            const { type, data } = JSON.parse(messageAsString);
-
-            if (type === 'start') {
-                console.log(`[Proxy] Recebido comando 'start'. Conectando a ${data.address}:${data.port}...`);
-                icecastSocket = new net.Socket();
-
-                icecastSocket.connect(data.port, data.address, () => {
-                    console.log('[Proxy] Conectado ao servidor de streaming. Enviando cabeçalhos...');
-                    
-                    const headers = [
-                        `SOURCE ${data.mountOrSid} ICE/1.0`,
-                        `Authorization: Basic ${Buffer.from(`source:${data.password}`).toString('base64')}`,
-                        'User-Agent: butt/0.1.20',
-                        `ice-name: ${data.stationName}`,
-                        `ice-genre: ${data.stationGenre}`,
-                        `ice-url: ${data.stationUrl}`,
-                        'Content-Type: audio/mpeg',
-                        `ice-pub: 1`,
-                        `ice-br: ${data.bitrate}`,
-                        `ice-samplerate: ${data.sampleRate}`,
-                        '\r\n'
-                    ];
-                    icecastSocket.write(headers.join('\r\n'));
-                });
-
-                icecastSocket.on('data', (responseData) => {
-                    const response = responseData.toString();
-                    console.log(`[Proxy] Resposta do Servidor: ${response.trim()}`);
-                    
-                    if (response.includes('HTTP/1.0 200 OK')) {
-                        console.log('[Proxy] Handshake bem-sucedido. Sinalizando para o frontend iniciar o envio de áudio.');
-                        ws.send(JSON.stringify({ type: 'connected' }));
-                    } else {
-                        console.error('[Proxy] Servidor retornou uma resposta inesperada ou de erro.');
-                        const errorMessage = response.trim().split('\n')[0] || 'Falha na autenticação';
-                        ws.send(JSON.stringify({ type: 'error', message: errorMessage }));
-                        closeConnections();
-                    }
-                });
-
-                icecastSocket.on('close', () => {
-                    console.log('[Proxy] Conexão com o servidor de streaming fechada.');
-                    ws.close();
-                });
-
-                icecastSocket.on('error', (err) => {
-                    console.error('[Proxy] Erro no socket do servidor:', err.message);
-                    ws.send(JSON.stringify({ type: 'error', message: err.code || 'Erro de conexão' }));
-                    closeConnections();
-                });
-
-            } else if (type === 'stop') {
-                console.log('[Proxy] Recebido comando "stop". Fechando conexão.');
-                closeConnections();
-            }
-
+          config = JSON.parse(message.toString());
         } catch (e) {
-            // Se não for um comando JSON, são os dados de áudio
-            if (icecastSocket && icecastSocket.writable) {
-                icecastSocket.write(message);
-            }
+          console.error('[Proxy] Primeira mensagem inválida (não é JSON). Fechando conexão.');
+          ws.close();
+          return;
         }
+
+        if (config.type !== 'headers' || !config.data) {
+          console.error(`[Proxy] Esperava a primeira mensagem como 'headers', recebeu '${config.type}'. Fechando.`);
+          ws.close();
+          return;
+        }
+        
+        const data = config.data;
+        console.log(`[Proxy] Configuração recebida. Conectando a ${data.serverType} em ${data.address}:${data.port}`);
+
+        tcpSocket = new net.Socket();
+        tcpSocket.setTimeout(8000); // Timeout de 8 segundos
+
+        tcpSocket.connect(data.port, data.address, () => {
+          tcpSocket.setTimeout(0); // Limpa o timeout
+          console.log('[Proxy] Conexão TCP estabelecida com o servidor de streaming.');
+          
+          let headers = '';
+          const sourcePassword = data.password || '';
+          
+          if (data.serverType === 'icecast2') {
+            const auth = Buffer.from(`source:${sourcePassword}`).toString('base64');
+            headers = [
+              `SOURCE ${data.mountOrSid} ICE/1.0`,
+              'Content-Type: audio/mpeg',
+              `Authorization: Basic ${auth}`,
+              'User-Agent: ROADIC Automation',
+              `ice-name: ${data.stationName || 'ROADIC Radio'}`,
+              `ice-genre: ${data.stationGenre || 'Various'}`,
+              `ice-url: ${data.stationUrl || 'https://roadic.com'}`,
+              'ice-pub: 1',
+              `ice-br: ${data.bitrate}`,
+            ].join('\r\n') + '\r\n\r\n';
+          } else if (data.serverType === 'shoutcast1') {
+            // SHOUTcast v1 usa a senha diretamente, sem "SOURCE" ou autenticação Basic
+            headers = [
+              sourcePassword,
+              'Content-Type: audio/mpeg',
+              `icy-name:${data.stationName || 'ROADIC Radio'}`,
+              `icy-genre:${data.stationGenre || 'Various'}`,
+              `icy-url:${data.stationUrl || 'https://roadic.com'}`,
+              'icy-pub:1',
+              `icy-br:${data.bitrate}`,
+            ].join('\r\n') + '\r\n\r\n';
+          } else { // shoutcast2
+             // SHOUTcast v2 é parecido com Icecast, mas usa HTTP/1.0
+             const auth = Buffer.from(`source:${sourcePassword}`).toString('base64');
+             headers = [
+              `SOURCE ${data.mountOrSid || '/'} HTTP/1.0`,
+              'Content-Type: audio/mpeg',
+              `Authorization: Basic ${auth}`,
+              'User-Agent: ROADIC Automation',
+              `ice-name: ${data.stationName || 'ROADIC Radio'}`,
+              `ice-genre: ${data.stationGenre || 'Various'}`,
+              `ice-url: ${data.stationUrl || 'https://roadic.com'}`,
+              'ice-pub: 1',
+              `ice-br: ${data.bitrate}`,
+             ].join('\r\n') + '\r\n\r\n';
+          }
+          
+          tcpSocket.write(headers);
+        });
+
+        tcpSocket.on('data', (responseData) => {
+          const responseStr = responseData.toString().trim();
+          console.log(`[Proxy] Resposta do servidor de streaming: ${responseStr}`);
+          // Verifica por respostas de sucesso padrão de ambos Icecast e SHOUTcast
+          if (responseStr.toUpperCase().includes('OK') || responseStr.toUpperCase().includes('HTTP/1.0 200 OK')) {
+            console.log('[Proxy] Handshake bem-sucedido. Pronto para dados de áudio.');
+            isStreaming = true;
+          } else {
+            console.error('[Proxy] Servidor de streaming rejeitou a conexão.');
+            if(ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'proxy_error', message: 'Servidor recusou a conexão. Verifique os dados (senha, ponto de montagem, etc).' }));
+            cleanup('Handshake falhou');
+            ws.close();
+          }
+        });
+
+        tcpSocket.on('timeout', () => {
+          console.error('[Proxy] Timeout na conexão TCP.');
+          if(ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'proxy_error', message: 'Timeout: O servidor de streaming não respondeu.' }));
+          cleanup('Timeout');
+          ws.close();
+        });
+
+        tcpSocket.on('error', (err) => {
+          console.error('[Proxy] Erro no socket TCP:', err.message);
+          if(ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'proxy_error', message: `Erro de conexão: ${err.code || err.message}` }));
+          cleanup('Erro TCP');
+          ws.close();
+        });
+
+        tcpSocket.on('close', () => {
+          console.log('[Proxy] Conexão TCP fechada pelo servidor.');
+          cleanup('TCP Fechado');
+          ws.close();
+        });
+
+      } else {
+        // Se já estivermos transmitindo, encaminha os dados binários
+        if (isStreaming && tcpSocket && tcpSocket.writable) {
+          tcpSocket.write(message);
+        }
+      }
     });
 
     ws.on('close', () => {
-        console.log('[Proxy] Cliente (Frontend) desconectado.');
-        closeConnections();
+      console.log('[Proxy] Cliente do frontend desconectado.');
+      cleanup('WebSocket Fechado');
+    });
+
+    ws.on('error', (err) => {
+      console.error('[Proxy] Erro no WebSocket do cliente:', err.message);
+      cleanup('Erro no WebSocket');
     });
   });
 }
@@ -118,6 +175,8 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      // Habilita o AudioWorklet em ambientes inseguros (localhost) para desenvolvimento
+      webSecurity: false 
     },
     icon: path.join(__dirname, 'build/icon.ico')
   });
@@ -145,6 +204,12 @@ function createWindow() {
       e.preventDefault();
     }
   });
+}
+
+// Permite que o Electron carregue conteúdo de HTTP no ambiente de desenvolvimento
+if (!app.isPackaged) {
+    app.commandLine.appendSwitch('allow-insecure-localhost');
+    app.commandLine.appendSwitch('disable-features', 'OutOfBlinkCors');
 }
 
 app.whenReady().then(() => {

@@ -1,13 +1,8 @@
-import React, { useState, useRef, useEffect } from 'react';
-// IMPORTAÇÃO DA BIBLIOTECA DE CODIFICAÇÃO E SEUS TIPOS
-import { Mp3Encoder } from 'lamejs';
+import React, { useState, useEffect } from 'react';
 import { Encoder } from '../../types';
 import { Icon } from '../Icon';
 import { VUMeter } from './VUMeter';
 import { EncoderEditorModal } from './EncoderEditorModal';
-
-// O WebWorker é uma técnica avançada para não travar a interface.
-// Por simplicidade, faremos sem ele primeiro. Se houver problemas de performance, é o próximo passo.
 
 export const TransmissaoModal = ({ 
     isOpen, 
@@ -16,6 +11,8 @@ export const TransmissaoModal = ({
     setEncoders,
     analyserNode,
     setConfirmation,
+    isBroadcasting,
+    onToggleBroadcast,
 } : { 
     isOpen: boolean; 
     onClose: () => void; 
@@ -23,148 +20,19 @@ export const TransmissaoModal = ({
     setEncoders: React.Dispatch<React.SetStateAction<Encoder[]>>;
     analyserNode: AnalyserNode | null;
     setConfirmation: (conf: any) => void;
+    isBroadcasting: boolean;
+    onToggleBroadcast: (activate: boolean) => void;
 }) => {
-    const [isBroadcasting, setIsBroadcasting] = useState(false);
     const [isEditorOpen, setIsEditorOpen] = useState(false);
     const [editingEncoder, setEditingEncoder] = useState<Encoder | null>(null);
     const [selectedEncoderId, setSelectedEncoderId] = useState<string | null>(null);
 
-    // --- NOVAS REFS PARA GERENCIAR O PROCESSO DE STREAMING ---
-    const webSocketRef = useRef<WebSocket | null>(null);
-    const scriptProcessorNodeRef = useRef<ScriptProcessorNode | null>(null);
-    const mp3EncoderRef = useRef<Mp3Encoder | null>(null);
-    const audioContextRef = useRef<AudioContext | null>(null);
-
-    // --- LÓGICA DE LIMPEZA QUANDO O MODAL É FECHADO ---
+    // When the modal opens, if there's no selected encoder but there are encoders, select the first one.
     useEffect(() => {
-        return () => {
-            // Garante que a transmissão pare se o modal for fechado
-            if (isBroadcasting) {
-                handleToggleBroadcast(false);
-            }
-        };
-    }, [isBroadcasting]);
-
-
-    // ==================================================================
-    // AQUI ESTÁ O NOVO "MOTOR" DA TRANSMISSÃO - FUNÇÃO ATUALIZADA
-    // ==================================================================
-    const handleToggleBroadcast = (activate: boolean) => {
-        if (activate) {
-            // --- INICIANDO A TRANSMISSÃO ---
-            if (!analyserNode) {
-                setConfirmation({ title: "Erro", message: "A fonte de áudio não está disponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
-                return;
-            }
-            const activeEncoder = encoders.find(e => e.enabled);
-            if (!activeEncoder) {
-                setConfirmation({ title: "Nenhum Codificador", message: "Nenhum codificador está ativado para a transmissão.", isAlert: true, onConfirm: () => setConfirmation(null) });
-                return;
-            }
-            
-            setIsBroadcasting(true);
-            setEncoders(prev => prev.map(enc => enc.id === activeEncoder.id ? { ...enc, status: 'connecting', statusMessage: 'Conectando...' } : enc));
-
-            // 1. INICIALIZAR O CODIFICADOR MP3
-            const sampleRate = analyserNode.context.sampleRate;
-            mp3EncoderRef.current = new Mp3Encoder(1, sampleRate, activeEncoder.bitrate);
-            audioContextRef.current = analyserNode.context as AudioContext;
-
-            // 2. CONECTAR AO SERVIDOR VIA WEBSOCKET (LEIA A NOTA SOBRE O PROXY ABAIXO)
-            // IMPORTANTE: Você precisará de um servidor proxy para isso funcionar.
-            const proxyUrl = `ws://localhost:8080/`; // URL DO SEU SERVIDOR PROXY
-            webSocketRef.current = new WebSocket(proxyUrl);
-            webSocketRef.current.binaryType = 'arraybuffer';
-
-            webSocketRef.current.onopen = () => {
-                console.log("WebSocket conectado ao proxy. Enviando cabeçalhos para o Icecast...");
-                // Envia os dados do encoder para o proxy, que os usará para montar o header do Icecast
-                const headers = {
-                    serverType: activeEncoder.serverType,
-                    address: activeEncoder.address,
-                    port: activeEncoder.port,
-                    mountOrSid: activeEncoder.mountOrSid,
-                    password: activeEncoder.password,
-                    bitrate: activeEncoder.bitrate,
-                    sampleRate: sampleRate,
-                    stationName: activeEncoder.stationName || 'Minha Webradio',
-                    stationGenre: activeEncoder.stationGenre || 'Variado',
-                    stationUrl: activeEncoder.stationUrl || 'https://minhawebradio.com',
-                };
-                webSocketRef.current?.send(JSON.stringify({ type: 'headers', data: headers }));
-                
-                setEncoders(prev => prev.map(enc => enc.id === activeEncoder.id ? { ...enc, status: 'active', statusMessage: 'Ativo' } : enc));
-                
-                // 3. CAPTURAR O ÁUDIO
-                // Usamos ScriptProcessorNode para pegar os bytes de áudio puros
-                const bufferSize = 4096; // Tamanho do buffer de áudio
-                scriptProcessorNodeRef.current = audioContextRef.current.createScriptProcessor(bufferSize, 1, 1);
-                
-                scriptProcessorNodeRef.current.onaudioprocess = (e) => {
-                    const inputBuffer = e.inputBuffer.getChannelData(0);
-                    
-                    // Converte para o formato que o LAME espera (16-bit integer)
-                    const samples = new Int16Array(inputBuffer.length);
-                    for (let i = 0; i < inputBuffer.length; i++) {
-                        samples[i] = inputBuffer[i] * 32767;
-                    }
-
-                    // 4. CODIFICAR PARA MP3 E ENVIAR
-                    const mp3buf = mp3EncoderRef.current?.encodeBuffer(samples);
-                    if (mp3buf && mp3buf.length > 0) {
-                        webSocketRef.current?.send(mp3buf.buffer);
-                    }
-                };
-                
-                analyserNode.connect(scriptProcessorNodeRef.current);
-                scriptProcessorNodeRef.current.connect(audioContextRef.current.destination); // Garante que o áudio continue tocando
-            };
-
-            webSocketRef.current.onerror = (error) => {
-                console.error("WebSocket Error:", error);
-                setEncoders(prev => prev.map(enc => enc.id === activeEncoder.id ? { ...enc, status: 'error', statusMessage: 'Erro de Conexão' } : enc));
-                handleToggleBroadcast(false); // Desativa em caso de erro
-            };
-
-            webSocketRef.current.onclose = () => {
-                console.log("WebSocket desconectado.");
-                if (isBroadcasting) { // Se fechou inesperadamente
-                    handleToggleBroadcast(false);
-                }
-            };
-
-        } else {
-            // --- PARANDO A TRANSMISSÃO ---
-            setIsBroadcasting(false);
-
-            // Desconecta o nó de processamento de áudio
-            if (scriptProcessorNodeRef.current && audioContextRef.current) {
-                scriptProcessorNodeRef.current.disconnect();
-                scriptProcessorNodeRef.current.onaudioprocess = null;
-                scriptProcessorNodeRef.current = null;
-            }
-
-            // Fecha a conexão WebSocket
-            if (webSocketRef.current) {
-                if (webSocketRef.current.readyState === WebSocket.OPEN) {
-                    // Finaliza o encoder LAME e envia os últimos bytes
-                    const finalMp3buf = mp3EncoderRef.current?.flush();
-                    if (finalMp3buf && finalMp3buf.length > 0) {
-                        webSocketRef.current.send(finalMp3buf.buffer);
-                    }
-                }
-                webSocketRef.current.close();
-                webSocketRef.current = null;
-            }
-
-            mp3EncoderRef.current = null;
-            setEncoders(prev => prev.map(enc => ({ ...enc, status: 'inactive', statusMessage: 'Desativado' })));
+        if (isOpen && !selectedEncoderId && encoders.length > 0) {
+            setSelectedEncoderId(encoders[0].id);
         }
-    };
-    // ==================================================================
-    // FIM DA FUNÇÃO ATUALIZADA
-    // ==================================================================
-
+    }, [isOpen, encoders, selectedEncoderId]);
 
     const handleSaveEncoder = (encoder: Encoder) => {
         setEncoders(prev => {
@@ -228,7 +96,7 @@ export const TransmissaoModal = ({
                     <div className="transmissao-body">
                          <div className="transmissao-master-control">
                             <label className="checkbox-label">
-                                <input type="checkbox" checked={isBroadcasting} onChange={e => handleToggleBroadcast(e.target.checked)} /> Ativar Transmissão
+                                <input type="checkbox" checked={isBroadcasting} onChange={e => onToggleBroadcast(e.target.checked)} /> Ativar Transmissão
                             </label>
                         </div>
                         
