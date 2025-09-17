@@ -1,7 +1,7 @@
 // FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings } from './types';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent } from './types';
 import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
@@ -35,6 +35,7 @@ import { CoPilotModal } from './components/modals/CoPilotModal';
 import { RadioProgramModal } from './components/modals/RadioProgramModal';
 import { AILogsModal } from './components/modals/AILogsModal';
 import { DSPModal } from './components/modals/DSPModal';
+import { CommercialContractModal } from './components/modals/CommercialContractModal';
 
 
 // --- Library Manager Modal Component ---
@@ -173,6 +174,7 @@ export const App = () => {
     const [isRadioProgramModalOpen, setIsRadioProgramModalOpen] = useState(false);
     const [isAILogsModalOpen, setIsAILogsModalOpen] = useState(false);
     const [isDSPModalOpen, setIsDSPModalOpen] = useState(false);
+    const [isCommercialContractModalOpen, setIsCommercialContractModalOpen] = useState(false);
 
     // Data and Config States
     const [schedulerEvents, setSchedulerEvents] = useState<SchedulerEvent[]>([]);
@@ -235,6 +237,7 @@ export const App = () => {
     const [isBroadcasting, setIsBroadcasting] = useState(false);
 
     const [radioPrograms, setRadioPrograms] = useState<RadioProgram[]>([]);
+    const [commercialContracts, setCommercialContracts] = useState<CommercialContract[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
 
 
@@ -468,7 +471,7 @@ export const App = () => {
                 loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                 loadedRssUrl, loadedSchedulerLastRan, loadedHandleKeys, loadedHandlesData,
                 loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
-                loadedRadioPrograms, loadedDSPSettings
+                loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
             ] = await Promise.all([
                 db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                 db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -493,6 +496,7 @@ export const App = () => {
                 db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
                 db.getAllRadioPrograms(),
                 db.getVal<DSPSettings>('settings', 'dspSettings'),
+                db.getAllCommercialContracts(),
             ]);
 
             if (loadedPlaylist) setPlaylist(loadedPlaylist.map(p => ({...p, file: undefined, isOffline: true })));
@@ -515,6 +519,7 @@ export const App = () => {
             if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
             if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
             if (loadedDSPSettings) setDspSettings(loadedDSPSettings);
+            if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
             
             const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
             if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
@@ -650,10 +655,19 @@ export const App = () => {
 
     const currentTrack = playlist[currentTrackIndex] || null;
     
-    const handleNextTrack = useCallback((isManualSkip = false) => {
+    const handleNextTrack = useCallback(async (isManualSkip = false) => {
         if (isTransitioningRef.current && !isManualSkip) return;
     
         const finishedTrack = playlist[currentTrackIndex];
+        if (finishedTrack && finishedTrack.contractId) {
+            const contract = await db.getCommercialContract(finishedTrack.contractId);
+            if (contract) {
+                contract.currentInsertions += 1;
+                await db.saveCommercialContract(contract);
+                setCommercialContracts(prev => prev.map(c => c.id === contract.id ? contract : c));
+            }
+        }
+
         if (!finishedTrack && currentTrackIndex !== -1) {
             handleStop();
             return;
@@ -1011,6 +1025,52 @@ export const App = () => {
                 ).then(items => items.filter(Boolean) as PlaylistItem[]);
                 newItems.push(...resolvedItems);
             } catch (e) { console.error("Error resolving playlist event:", e); }
+        } else if (schedulerEvent.action === 'bloco_comercial_inteligente') {
+            const now = new Date();
+            const currentDay = now.getDay();
+            const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const eventData = schedulerEvent as BlocoComercialInteligenteEvent;
+
+            const activeContracts = commercialContracts.filter(c => 
+                c.enabled &&
+                c.startDate <= now.toISOString().split('T')[0] &&
+                c.endDate >= now.toISOString().split('T')[0] &&
+                c.startTime <= currentTime &&
+                c.endTime > currentTime &&
+                c.days.includes(currentDay) &&
+                c.currentInsertions < c.totalInsertions
+            );
+            
+            const spotsToInsert: CommercialContract[] = [];
+            let availableSpots = [...activeContracts];
+            for (let i = 0; i < eventData.spotCount; i++) {
+                if (availableSpots.length === 0) break;
+                const randomIndex = Math.floor(Math.random() * availableSpots.length);
+                spotsToInsert.push(availableSpots.splice(randomIndex, 1)[0]);
+            }
+            
+            const resolvedItems = (await Promise.all(spotsToInsert.map(async (contract) => {
+                const node = findNodeByPath(contract.spotPath, libraryTree);
+                if (node && node.file) {
+                    const duration = await getAudioDuration(node.file);
+                    return {
+                        id: `evt_smart_${contract.id}_${Date.now()}_${Math.random()}`,
+                        name: `[COMERCIAL] ${contract.spotName}`,
+                        path: node.path,
+                        file: node.file,
+                        duration,
+                        formattedDuration: formatDuration(duration),
+                        type: 'commercial' as const,
+                        isOffline: node.isOffline,
+                        transient: true,
+                        contractId: contract.id, // Link to contract
+                    };
+                }
+                return null;
+            }))).filter(Boolean) as PlaylistItem[];
+
+            newItems.push(...resolvedItems);
+
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
@@ -1041,7 +1101,7 @@ export const App = () => {
         });
 
         return true;
-    }, [playlist, libraryTree, weather, generateTeaserItems, handleStartVozDoBrasil]);
+    }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil]);
     
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -1051,7 +1111,7 @@ export const App = () => {
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
 
             if (currentTrack.duration > 0) {
-                db.addLogEntry({
+                const logId = await db.addLogEntry({
                     source: 'Playlist',
                     type: currentTrack.isStream ? 'stream' : (currentTrack.type === 'commercial' ? 'commercial' : (currentTrack.type === 'vignette' ? 'vignette' : 'music')),
                     name: currentTrack.name,
@@ -2648,6 +2708,33 @@ export const App = () => {
         });
     };
 
+    const handleSaveCommercialContract = async (contract: CommercialContract) => {
+        await db.saveCommercialContract(contract);
+        setCommercialContracts(prev => {
+            const existingIndex = prev.findIndex(p => p.id === contract.id);
+            if (existingIndex > -1) {
+                const newContracts = [...prev];
+                newContracts[existingIndex] = contract;
+                return newContracts;
+            }
+            return [...prev, contract];
+        });
+    };
+    
+    const handleDeleteCommercialContract = async (id: string) => {
+        setConfirmation({
+            title: "Confirmar Exclusão",
+            message: "Tem certeza que deseja excluir este contrato comercial?",
+            onConfirm: async () => {
+                await db.deleteCommercialContract(id);
+                setCommercialContracts(prev => prev.filter(c => c.id !== id));
+                setConfirmation(null);
+            },
+            confirmButtonClass: 'btn-confirm-delete',
+            onCancel: () => setConfirmation(null)
+        });
+    };
+
     useEffect(() => {
         const checkCurrentProgram = () => {
             const now = new Date();
@@ -2709,6 +2796,7 @@ export const App = () => {
                 onOpenCoPilot={() => setCoPilotModalConfig({ mode: 'CONTENT_ASSISTANT', prompt: '', targetItemName: 'Pesquisa Geral', insertIndex: 0 })}
                 onOpenRadioProgram={() => setIsRadioProgramModalOpen(true)}
                 onOpenAILogs={() => setIsAILogsModalOpen(true)}
+                onOpenCommercialContracts={() => setIsCommercialContractModalOpen(true)}
                 upcomingEventInfo={upcomingEventInfo}
                 currentProgramName={currentProgramName}
                 activeTheme={activeTheme}
@@ -2861,6 +2949,7 @@ export const App = () => {
             {isRadioProgramModalOpen && <RadioProgramModal isOpen={isRadioProgramModalOpen} onClose={() => setIsRadioProgramModalOpen(false)} programs={radioPrograms} onSaveProgram={handleSaveRadioProgram} onDeleteProgram={handleDeleteRadioProgram} />}
             {isAILogsModalOpen && <AILogsModal isOpen={isAILogsModalOpen} onClose={() => setIsAILogsModalOpen(false)} />}
             {isDSPModalOpen && <DSPModal isOpen={isDSPModalOpen} onClose={() => setIsDSPModalOpen(false)} settings={dspSettings} onSettingsChange={setDspSettings} />}
+            {isCommercialContractModalOpen && <CommercialContractModal isOpen={isCommercialContractModalOpen} onClose={() => setIsCommercialContractModalOpen(false)} contracts={commercialContracts} onSaveContract={handleSaveCommercialContract} onDeleteContract={handleDeleteCommercialContract} libraryTree={libraryTree} />}
         </div>
     );
 }

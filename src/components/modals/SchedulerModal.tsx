@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { SchedulerEvent, LibraryTree, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, EventAction, EventBehavior, FileNode } from '../../types';
+import { SchedulerEvent, LibraryTree, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, EventAction, EventBehavior, FileNode, BlocoComercialInteligenteEvent } from '../../types';
 import { Icon } from '../Icon';
 import { TimeInput } from './TimeInput';
 import { ConfirmationModal } from './ConfirmationModal';
@@ -107,6 +107,7 @@ export const SchedulerModal = ({
                         delete (newEvent as any).teaserName;
                         delete (newEvent as any).teaserContent;
                     }
+                     if (prev.action === 'bloco_comercial_inteligente' && newAction !== 'bloco_comercial_inteligente') delete (newEvent as any).spotCount;
                     
                     if (newAction === 'musica_aleatoria' && prev.action !== 'musica_aleatoria') (newEvent as MusicaAleatoriaEvent).folderPath = musicFolders?.[0]?.path ?? '';
                     if (newAction === 'tocar_audio_selecionado' && prev.action !== 'tocar_audio_selecionado') (newEvent as TocarAudioSelecionadoEvent).filePath = '';
@@ -119,6 +120,7 @@ export const SchedulerModal = ({
                         (newEvent as TocarTeaserSalvoEvent).teaserName = '';
                         (newEvent as TocarTeaserSalvoEvent).teaserContent = '';
                     }
+                     if (newAction === 'bloco_comercial_inteligente' && prev.action !== 'bloco_comercial_inteligente') (newEvent as BlocoComercialInteligenteEvent).spotCount = 3;
                 }
                 if (field === 'repeatInterval' && (!value || value <= 0)) {
                     newEvent.repeatInterval = undefined;
@@ -183,9 +185,10 @@ export const SchedulerModal = ({
             'tocar_audio_selecionado': 'Tocar Áudio Específico',
             'temperatura': 'Anunciar Temperatura',
             'carregar_playlist': 'Carregar Playlist',
-            'bloco_comercial': 'Inserir Bloco Comercial',
+            'bloco_comercial': 'Bloco Comercial (de Playlist)',
             'voz_brasil': 'Voz do Brasil',
             'tocar_teaser_salvo': 'Tocar Teaser Salvo',
+            'bloco_comercial_inteligente': 'Bloco Comercial (Inteligente)',
         };
         return names[action] || 'Ação Desconhecida';
     };
@@ -263,6 +266,7 @@ export const SchedulerModal = ({
                         <div className="form-group">
                              <label htmlFor="eventAction">Ação</label>
                              <select id="eventAction" value={currentEvent.action} onChange={e => handleUpdateField('action', e.target.value as EventAction)}>
+                                 <option value="bloco_comercial_inteligente">{renderActionName('bloco_comercial_inteligente')}</option>
                                  <option value="hora_certa">{renderActionName('hora_certa')}</option>
                                  <option value="musica_aleatoria">{renderActionName('musica_aleatoria')}</option>
                                  <option value="tocar_audio_selecionado">{renderActionName('tocar_audio_selecionado')}</option>
@@ -329,6 +333,25 @@ export const SchedulerModal = ({
                                 />
                                 <button className="btn-select-playlist" onClick={() => teaserFileInputRef.current?.click()}><Icon name="movie"/> Selecionar Pré-ajuste de Teaser (.rtz)</button>
                                 {(currentEvent as TocarTeaserSalvoEvent).teaserName && <p className="playlist-file-name">Arquivo: <strong>{(currentEvent as TocarTeaserSalvoEvent).teaserName}</strong></p>}
+                            </div>
+                        )}
+
+                        {currentEvent.action === 'bloco_comercial_inteligente' && (
+                            <div className="form-group repetition-group">
+                                <label>Configurações do Bloco Inteligente</label>
+                                <div className="form-row">
+                                    <div className="form-group">
+                                        <label htmlFor="spotCount">Número de Spots a Inserir</label>
+                                        <input
+                                            id="spotCount"
+                                            type="number"
+                                            value={(currentEvent as BlocoComercialInteligenteEvent).spotCount || 3}
+                                            onChange={(e) => handleUpdateField('spotCount', parseInt(e.target.value, 10) || 1)}
+                                            min="1"
+                                        />
+                                    </div>
+                                </div>
+                                <p className="form-hint">O sistema selecionará spots de contratos ativos para preencher o bloco.</p>
                             </div>
                         )}
                         

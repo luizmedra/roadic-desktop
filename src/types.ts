@@ -76,6 +76,8 @@ export interface PlaylistItem {
     sourceFolderPath?: string;
     // For AI generated voice tracks (REMOVED)
     script?: string;
+    // For Commercial Contracts
+    contractId?: string;
 }
 
 // --- CARTWALL TYPES ---
@@ -93,7 +95,7 @@ export interface CartPadType {
 }
 
 // --- SCHEDULER TYPES ---
-export type EventAction = 'hora_certa' | 'musica_aleatoria' | 'tocar_audio_selecionado' | 'temperatura' | 'carregar_playlist' | 'voz_brasil' | 'bloco_comercial' | 'tocar_teaser_salvo';
+export type EventAction = 'hora_certa' | 'musica_aleatoria' | 'tocar_audio_selecionado' | 'temperatura' | 'carregar_playlist' | 'voz_brasil' | 'bloco_comercial' | 'tocar_teaser_salvo' | 'bloco_comercial_inteligente';
 export type EventBehavior = 'interrupt' | 'wait';
 
 export interface BaseSchedulerEvent {
@@ -137,11 +139,17 @@ export interface TocarTeaserSalvoEvent extends BaseSchedulerEvent {
     teaserContent: string; // JSON string of TeaserConfig
 }
 
+// NOVO: Evento para Bloco Comercial Inteligente
+export interface BlocoComercialInteligenteEvent extends BaseSchedulerEvent {
+    action: 'bloco_comercial_inteligente';
+    spotCount: number; // Quantos spots inserir
+}
+
 export interface OtherEvents extends BaseSchedulerEvent {
     action: 'hora_certa' | 'temperatura' | 'voz_brasil';
 }
 
-export type SchedulerEvent = MusicaAleatoriaEvent | TocarAudioSelecionadoEvent | CarregarPlaylistEvent | BlocoComercialEvent | TocarTeaserSalvoEvent | OtherEvents;
+export type SchedulerEvent = MusicaAleatoriaEvent | TocarAudioSelecionadoEvent | CarregarPlaylistEvent | BlocoComercialEvent | TocarTeaserSalvoEvent | BlocoComercialInteligenteEvent | OtherEvents;
 
 // --- NOVO: TIPOS PARA PROGRAMAÇÃO DA RÁDIO ---
 export interface RadioProgram {
@@ -151,6 +159,22 @@ export interface RadioProgram {
     startTime: string; // HH:MM
     endTime: string;   // HH:MM
     announcer: string;
+}
+
+// --- NOVO: TIPOS PARA CONTRATOS COMERCIAIS ---
+export interface CommercialContract {
+    id: string;
+    clientName: string;
+    spotPath: string;
+    spotName: string;
+    totalInsertions: number;
+    currentInsertions: number;
+    startDate: string; // YYYY-MM-DD
+    endDate: string;   // YYYY-MM-DD
+    startTime: string; // HH:MM
+    endTime: string;   // HH:MM
+    days: number[];
+    enabled: boolean;
 }
 
 

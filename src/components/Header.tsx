@@ -42,6 +42,7 @@ export const Header = ({
     onOpenCoPilot,
     onOpenRadioProgram,
     onOpenAILogs,
+    onOpenCommercialContracts,
     upcomingEventInfo,
     currentProgramName,
     activeTheme,
@@ -71,6 +72,7 @@ export const Header = ({
     onOpenCoPilot: () => void;
     onOpenRadioProgram: () => void;
     onOpenAILogs: () => void;
+    onOpenCommercialContracts: () => void;
     upcomingEventInfo: { event: SchedulerEvent; nextRunTime: Date } | null;
     currentProgramName: string | null;
     activeTheme: string;
@@ -119,6 +121,7 @@ export const Header = ({
                      <div className="nav-item-dropdown">
                         <div className="nav-item"><Icon name="apps"/> Utilitários</div>
                         <div className="dropdown-content">
+                            <div className="dropdown-item" onClick={onOpenCommercialContracts}><Icon name="request_quote"/> Gerenciar Contratos</div>
                             <div className="dropdown-item" onClick={onOpenDSP}><Icon name="equalizer"/> Processamento de Áudio (DSP)</div>
                             <div className="dropdown-item" onClick={onOpenCoPilot}><Icon name="support_agent"/> Co-piloto IA (Conteúdo)</div>
                             <div className="dropdown-item" onClick={onOpenRadioProgram}><Icon name="event_note"/> Programação da Rádio</div>

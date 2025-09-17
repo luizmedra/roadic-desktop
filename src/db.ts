@@ -1,10 +1,10 @@
 // src/db.ts
 import { IDBPDatabase, openDB } from 'idb';
-import { PlaybackLogEntry, AILogEntry, RadioProgram } from './types';
+import { PlaybackLogEntry, AILogEntry, RadioProgram, CommercialContract } from './types';
 
 const DB_NAME = 'roadic-db';
-const DB_VERSION = 4; // Incremented version for new store
-const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles', 'playback_log', 'radio_programs', 'ai_logs'];
+const DB_VERSION = 5; // Incremented version for new store
+const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles', 'playback_log', 'radio_programs', 'ai_logs', 'commercial_contracts'];
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -41,6 +41,12 @@ export const initDB = async () => {
                  if (!db.objectStoreNames.contains('ai_logs')) {
                     const logStore = db.createObjectStore('ai_logs', { keyPath: 'id' });
                     logStore.createIndex('timestamp', 'timestamp');
+                 }
+            }
+             if (oldVersion < 5) {
+                 if (!db.objectStoreNames.contains('commercial_contracts')) {
+                    const contractStore = db.createObjectStore('commercial_contracts', { keyPath: 'id' });
+                    contractStore.createIndex('clientName', 'clientName');
                  }
             }
             // REMOVED: The generic forEach loop was causing issues by attempting to re-create
@@ -110,20 +116,19 @@ export async function clearStore(storeName: string): Promise<void> {
 }
 
 // --- LOGGING FUNCTIONS ---
-export async function addLogEntry(entry: Omit<PlaybackLogEntry, 'id' | 'timestamp'>): Promise<void> {
-    try {
-        const db = await initDB();
-        const timestamp = Date.now();
-        const fullEntry: PlaybackLogEntry = {
-            ...entry,
-            timestamp,
-            id: `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
-        };
-        await db.add('playback_log', fullEntry);
-    } catch (error) {
-        console.error("Failed to add log entry:", error);
-    }
+export async function addLogEntry(entry: Omit<PlaybackLogEntry, 'id' | 'timestamp'>): Promise<string> {
+    const db = await initDB();
+    const timestamp = Date.now();
+    const id = `${timestamp}-${Math.random().toString(36).substr(2, 9)}`;
+    const fullEntry: PlaybackLogEntry = {
+        ...entry,
+        timestamp,
+        id,
+    };
+    await db.add('playback_log', fullEntry);
+    return id;
 }
+
 
 export async function getLogsInRange(startDate: Date, endDate: Date): Promise<PlaybackLogEntry[]> {
     try {
@@ -188,4 +193,25 @@ export async function getAllRadioPrograms(): Promise<RadioProgram[]> {
 export async function deleteRadioProgram(id: string): Promise<void> {
     const db = await initDB();
     await db.delete('radio_programs', id);
+}
+
+// --- COMMERCIAL CONTRACT FUNCTIONS ---
+export async function saveCommercialContract(contract: CommercialContract): Promise<void> {
+    const db = await initDB();
+    await db.put('commercial_contracts', contract);
+}
+
+export async function getAllCommercialContracts(): Promise<CommercialContract[]> {
+    const db = await initDB();
+    return await db.getAll('commercial_contracts');
+}
+
+export async function deleteCommercialContract(id: string): Promise<void> {
+    const db = await initDB();
+    await db.delete('commercial_contracts', id);
+}
+
+export async function getCommercialContract(id: string): Promise<CommercialContract | undefined> {
+    const db = await initDB();
+    return await db.get('commercial_contracts', id);
 }
