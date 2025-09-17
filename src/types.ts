@@ -194,6 +194,28 @@ export interface FadeSettings {
     minDuration: number; // seconds
 }
 
+// --- DSP TYPES ---
+export interface EQSettings {
+    enabled: boolean;
+    bands: { [frequency: string]: number }; // frequency in Hz (as string key) -> gain in dB
+    preset: string;
+}
+
+export interface CompressorSettings {
+    enabled: boolean;
+    threshold: number; // dB
+    ratio: number;
+    attack: number; // seconds
+    release: number; // seconds
+    knee: number; // dB
+}
+
+export interface DSPSettings {
+    eq: EQSettings;
+    compressor: CompressorSettings;
+}
+
+
 // --- TEASER CONFIG ---
 export interface TeaserConfig {
     openingVignettePath: string | null;

@@ -3073,3 +3073,115 @@ details.options-section > summary::-webkit-details-marker {
     line-height: 1.5;
     white-space: pre-wrap;
 }
+
+/* ================================
+ * DSP MODAL STYLES
+ * ================================ */
+.modal-content.dsp-modal {
+    max-width: 975px;
+    background-color: var(--bg-tertiary);
+}
+
+.dsp-modal-body {
+    display: grid;
+    grid-template-columns: 3fr 2fr;
+    gap: 24px;
+    background-color: var(--bg-primary);
+    padding: 16px;
+    border-radius: 8px;
+}
+
+.dsp-section {
+    background-color: var(--bg-secondary);
+    padding: 16px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.dsp-section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+}
+
+.dsp-section-header h4 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.eq-controls {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 8px;
+}
+
+.eq-band {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.slider-container {
+    position: relative;
+    width: 24px;
+    height: 150px;
+    display: flex;
+    justify-content: center;
+}
+
+input[type="range"].vertical-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 150px;
+    height: 8px;
+    background: var(--bg-interactive);
+    border-radius: 4px;
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) rotate(-90deg);
+    cursor: pointer;
+}
+
+input[type="range"].vertical-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 24px;
+    height: 24px;
+    background: var(--accent-blue);
+    border-radius: 50%;
+    border: 3px solid var(--bg-secondary);
+    cursor: pointer;
+}
+
+.band-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+
+.band-value {
+    font-family: monospace;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    width: 40px;
+    text-align: center;
+    background: var(--bg-primary);
+    padding: 2px;
+    border-radius: 2px;
+}
+
+.compressor-controls {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px 24px;
+}

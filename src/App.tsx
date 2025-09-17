@@ -1,7 +1,7 @@
 // FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram } from './types';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings } from './types';
 import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
@@ -34,6 +34,7 @@ import { SubcategoryModal } from './components/modals/SubcategoryModal';
 import { CoPilotModal } from './components/modals/CoPilotModal';
 import { RadioProgramModal } from './components/modals/RadioProgramModal';
 import { AILogsModal } from './components/modals/AILogsModal';
+import { DSPModal } from './components/modals/DSPModal';
 
 
 // --- Library Manager Modal Component ---
@@ -106,12 +107,28 @@ const DEFAULT_TICKER_MODULES: TickerModule[] = [
     { id: 'currencies', label: 'Cotação de Moedas', enabled: false },
 ];
 
+const DEFAULT_DSP_SETTINGS: DSPSettings = {
+    eq: {
+        enabled: false,
+        bands: { '32': 0, '64': 0, '125': 0, '250': 0, '500': 0, '1000': 0, '2000': 0, '4000': 0, '8000': 0, '16000': 0 },
+        preset: 'Flat',
+    },
+    compressor: {
+        enabled: false,
+        threshold: -24,
+        knee: 30,
+        ratio: 12,
+        attack: 0.003,
+        release: 0.25,
+    },
+};
+
+const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+
 // Helper function for Electron fallback
 const toFileURL = (filePath: string): string | null => {
     if (!filePath || typeof filePath !== 'string') return null;
-    // In a real Electron app, you'd use ipcRenderer to ask the main process
-    // for the correct file URL. Here, we'll simulate it.
-    // For web, this won't work due to security, but it's the correct logic pattern.
     if (typeof window !== 'undefined' && (window as any).electron) {
         return `file://${filePath}`;
     }
@@ -155,6 +172,7 @@ export const App = () => {
     const [coPilotModalConfig, setCoPilotModalConfig] = useState<CoPilotModalConfig | null>(null);
     const [isRadioProgramModalOpen, setIsRadioProgramModalOpen] = useState(false);
     const [isAILogsModalOpen, setIsAILogsModalOpen] = useState(false);
+    const [isDSPModalOpen, setIsDSPModalOpen] = useState(false);
 
     // Data and Config States
     const [schedulerEvents, setSchedulerEvents] = useState<SchedulerEvent[]>([]);
@@ -164,6 +182,7 @@ export const App = () => {
     const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
     const [geminiApiKey, setGeminiApiKey] = useState('');
     const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ enabled: true, overlap: 6, fadeOut: 3, minDuration: 15 });
+    const [dspSettings, setDspSettings] = useState<DSPSettings>(DEFAULT_DSP_SETTINGS);
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
         enabled: false,
         repeatArtistEnabled: true,
@@ -210,14 +229,11 @@ export const App = () => {
     const [isVozBrasilActive, setIsVozBrasilActive] = useState(false);
     const [vozBrasilRemainingTime, setVozBrasilRemainingTime] = useState(0);
 
-    // --- NEW: State for subcategories ---
     const [categoryForSubcategorization, setCategoryForSubcategorization] = useState<string | null>(null);
-    const [folderSubcategoryMap, setFolderSubcategoryMap] = useState<Record<string, string>>({}); // root folder name -> subcategory
+    const [folderSubcategoryMap, setFolderSubcategoryMap] = useState<Record<string, string>>({});
     
-    // --- LIFTED STATE: Broadcasting ---
     const [isBroadcasting, setIsBroadcasting] = useState(false);
 
-    // --- NEW: Radio Program State ---
     const [radioPrograms, setRadioPrograms] = useState<RadioProgram[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
 
@@ -229,8 +245,6 @@ export const App = () => {
     const cartObjectUrlsRef = useRef(cartObjectUrls);
     cartObjectUrlsRef.current = cartObjectUrls;
 
-
-    // Fade Engine Refs
     const audioRefA = useRef<HTMLAudioElement>(null);
     const audioRefB = useRef<HTMLAudioElement>(null);
     const playerPathRefA = useRef<string | null>(null);
@@ -239,51 +253,46 @@ export const App = () => {
     const isTransitioningRef = useRef(false);
     const silenceStartTimeRef = useRef<number | null>(null);
 
-    // Voz do Brasil Refs
     const vozBrasilAudioRef = useRef<HTMLAudioElement>(null);
     const vozBrasilTimerRef = useRef<number | null>(null);
     const preVozBrasilStateRef = useRef({ wasPlaying: false, trackIndex: -1 });
 
-    // --- START: NEW AUDIO GRAPH REFS ---
     const audioContextRef = useRef<AudioContext | null>(null);
     const masterAnalyserNodeRef = useRef<AnalyserNode | null>(null);
     
-    // Source Nodes (unchanged)
     const playerSourceNodeRefA = useRef<MediaElementAudioSourceNode | null>(null);
     const playerSourceNodeRefB = useRef<MediaElementAudioSourceNode | null>(null);
     const cartSourceNodeRefs = useRef<(MediaElementAudioSourceNode | null)[]>([]);
     const vozBrasilSourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
     const micSourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
     
-    // Mix Buses
-    const broadcastMixBusRef = useRef<GainNode | null>(null); // For streaming encoder
-    const monitorMixBusRef = useRef<GainNode | null>(null);   // For local headphones/speakers
+    const broadcastMixBusRef = useRef<GainNode | null>(null);
+    const monitorMixBusRef = useRef<GainNode | null>(null);
     
-    // Gain Nodes for MONITOR path
     const monitorPlayerGainNodeRefA = useRef<GainNode | null>(null);
     const monitorPlayerGainNodeRefB = useRef<GainNode | null>(null);
     const monitorCartwallGainNodeRef = useRef<GainNode | null>(null);
     const monitorVozBrasilGainNodeRef = useRef<GainNode | null>(null);
 
-    // Mic processing
     const micCompressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
     const micMonitorGainNodeRef = useRef<GainNode | null>(null);
-    // --- END: NEW AUDIO GRAPH REFS ---
+
+    // --- NEW: DSP CHAIN REFS ---
+    const dspChainInNodeRef = useRef<GainNode | null>(null);
+    const eqFilterNodesRef = useRef<BiquadFilterNode[]>([]);
+    const dspCompressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
+    const dspChainOutNodeRef = useRef<GainNode | null>(null);
     
-    // --- BROADCASTING REFS (REFACTORED) ---
     const webSocketRef = useRef<WebSocket | null>(null);
     const audioWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
-    const mp3EncoderRef = useRef<any>(null); // DEFINITIVE FIX: Ref for LAME encoder instance
+    const mp3EncoderRef = useRef<any>(null);
     const encodersRef = useRef(encoders);
     useEffect(() => {
         encodersRef.current = encoders;
     }, [encoders]);
 
-
-    // --- Custom Hooks ---
     const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ openWeatherApiKey });
     
-    // START: ==================== CORREÇÃO DA ARQUITETURA DE ÁUDIO ====================
     const ensureAudioContext = useCallback(() => {
         if (audioContextRef.current) {
             if (audioContextRef.current.state === 'suspended') {
@@ -292,107 +301,144 @@ export const App = () => {
             return;
         }
     
-        console.log("Inicializando AudioContext com arquitetura de barramento duplo corrigida.");
+        console.log("Initializing AudioContext with DSP chain.");
         const context = new (window.AudioContext || (window as any).webkitAudioContext)();
         audioContextRef.current = context;
+
+        // --- MASTER INPUT BUS ---
+        const dspChainIn = context.createGain();
+        dspChainInNodeRef.current = dspChainIn;
+
+        // --- DSP CHAIN ---
+        // 1. Equalizer
+        eqFilterNodesRef.current = [];
+        let lastNode: AudioNode = dspChainIn;
+        EQ_BANDS.forEach((freq, i) => {
+            const filter = context.createBiquadFilter();
+            filter.type = i === 0 ? 'lowshelf' : (i === EQ_BANDS.length - 1 ? 'highshelf' : 'peaking');
+            filter.frequency.value = freq;
+            filter.Q.value = 1.41;
+            filter.gain.value = 0;
+            lastNode.connect(filter);
+            lastNode = filter;
+            eqFilterNodesRef.current.push(filter);
+        });
+
+        // 2. Compressor
+        const dspCompressor = context.createDynamicsCompressor();
+        dspCompressorNodeRef.current = dspCompressor;
+        lastNode.connect(dspCompressor);
+        
+        // --- MASTER OUTPUT BUS ---
+        const dspChainOut = context.createGain();
+        dspChainOutNodeRef.current = dspChainOut;
+        dspCompressor.connect(dspChainOut);
     
-        // --- BARRAMENTOS PRINCIPAIS ---
-        // Barramento de Transmissão (Broadcast): para o encoder/streaming
+        // --- SPLIT TO BROADCAST & MONITOR ---
         const broadcastMixBus = context.createGain();
         broadcastMixBus.gain.value = 1.0;
         broadcastMixBusRef.current = broadcastMixBus;
+        dspChainOut.connect(broadcastMixBus);
 
-        // --- FIX: Keep the broadcast bus "alive" by connecting it to the destination through a muted gain node. ---
-        // This ensures the analyser (and later, the script processor) receives audio data, as browsers
-        // may stop processing audio graph branches that don't lead to an audible output.
+        const monitorMixBus = context.createGain();
+        monitorMixBus.gain.value = 1.0;
+        monitorMixBusRef.current = monitorMixBus;
+        dspChainOut.connect(monitorMixBus);
+        monitorMixBus.connect(context.destination);
+    
         const mutedGain = context.createGain();
         mutedGain.gain.value = 0.0;
         broadcastMixBus.connect(mutedGain);
         mutedGain.connect(context.destination);
-        // --- END FIX ---
     
-        // Barramento de Monitoramento (Monitor): para os alto-falantes locais
-        const monitorMixBus = context.createGain();
-        monitorMixBus.gain.value = 1.0; // Volume principal do monitor, o slider do player controla os ganhos de entrada
-        monitorMixBusRef.current = monitorMixBus;
-        monitorMixBus.connect(context.destination);
-    
-        // --- ANÁLISE DE SINAL ---
-        // O Analyser escuta APENAS o barramento de transmissão
         const masterAnalyser = context.createAnalyser();
         masterAnalyser.smoothingTimeConstant = 0.8;
         masterAnalyser.fftSize = 256;
         masterAnalyserNodeRef.current = masterAnalyser;
         broadcastMixBus.connect(masterAnalyser);
     
-        // --- PROCESSAMENTO DE MICROFONE ---
-        const compressor = context.createDynamicsCompressor();
-        compressor.threshold.setValueAtTime(-50, context.currentTime);
-        compressor.knee.setValueAtTime(40, context.currentTime);
-        compressor.ratio.setValueAtTime(12, context.currentTime);
-        compressor.attack.setValueAtTime(0, context.currentTime);
-        compressor.release.setValueAtTime(0.25, context.currentTime);
-        micCompressorNodeRef.current = compressor;
-        // Nó de ganho para o monitor do microfone
+        // --- MIC CHAIN ---
+        const micCompressor = context.createDynamicsCompressor();
+        micCompressor.threshold.setValueAtTime(-50, context.currentTime);
+        micCompressor.knee.setValueAtTime(40, context.currentTime);
+        micCompressor.ratio.setValueAtTime(12, context.currentTime);
+        micCompressor.attack.setValueAtTime(0, context.currentTime);
+        micCompressor.release.setValueAtTime(0.25, context.currentTime);
+        micCompressorNodeRef.current = micCompressor;
+
         const micMonitorGain = context.createGain();
-        micMonitorGain.gain.value = 0.0; // Inicia mudo
+        micMonitorGain.gain.value = 0.0;
         micMonitorGainNodeRef.current = micMonitorGain;
-        micMonitorGain.connect(monitorMixBus);
-    
-        // --- FONTES DE ÁUDIO ---
-        const setupSourceWithDualOutput = (audioEl: HTMLAudioElement, sourceRef: React.MutableRefObject<MediaElementAudioSourceNode | null>, monitorGainRef: React.MutableRefObject<GainNode | null>) => {
-            if (!audioEl) return;
-            // Evita criar a fonte múltiplas vezes para o mesmo elemento
-            if (sourceRef.current) return;
+        micCompressor.connect(micMonitorGain);
+        micMonitorGain.connect(monitorMixBus); // Mic monitor is post-DSP for accuracy
+
+        // --- AUDIO SOURCES ---
+        const setupSource = (audioEl: HTMLAudioElement, sourceRef: React.MutableRefObject<MediaElementAudioSourceNode | null>, gainNodeRef: React.MutableRefObject<GainNode | null>) => {
+            if (!audioEl || sourceRef.current) return;
             const source = context.createMediaElementSource(audioEl);
             sourceRef.current = source;
-    
-            // Caminho para o Broadcast (volume fixo em 100%)
-            const broadcastGain = context.createGain();
-            broadcastGain.gain.value = 1.0;
-            source.connect(broadcastGain);
-            broadcastGain.connect(broadcastMixBus);
-    
-            // Caminho para o Monitor (volume controlado pela UI)
-            const monitorGain = context.createGain();
-            monitorGainRef.current = monitorGain; // Salva a referência para controle posterior
-            source.connect(monitorGain);
-            monitorGain.connect(monitorMixBus);
+            const gainNode = context.createGain();
+            gainNodeRef.current = gainNode;
+            source.connect(gainNode);
+            gainNode.connect(dspChainIn); // All sources go to the DSP input
         };
     
-        setupSourceWithDualOutput(audioRefA.current!, playerSourceNodeRefA, monitorPlayerGainNodeRefA);
-        setupSourceWithDualOutput(audioRefB.current!, playerSourceNodeRefB, monitorPlayerGainNodeRefB);
-        setupSourceWithDualOutput(vozBrasilAudioRef.current!, vozBrasilSourceNodeRef, monitorVozBrasilGainNodeRef);
+        setupSource(audioRefA.current!, playerSourceNodeRefA, monitorPlayerGainNodeRefA);
+        setupSource(audioRefB.current!, playerSourceNodeRefB, monitorPlayerGainNodeRefB);
+        setupSource(vozBrasilAudioRef.current!, vozBrasilSourceNodeRef, monitorVozBrasilGainNodeRef);
     
-        // --- CARTWALL ---
-        const monitorCartwallGain = context.createGain();
-        monitorCartwallGainNodeRef.current = monitorCartwallGain;
-        monitorCartwallGain.connect(monitorMixBus);
+        const cartwallGain = context.createGain();
+        monitorCartwallGainNodeRef.current = cartwallGain;
+        cartwallGain.connect(dspChainIn);
     
         cartAudioRefs.current.forEach((audioEl, index) => {
             if (audioEl && !cartSourceNodeRefs.current[index]) {
                 try {
                     const source = context.createMediaElementSource(audioEl);
                     cartSourceNodeRefs.current[index] = source;
-                    
-                    // Caminho para o Broadcast (volume fixo)
-                    const broadcastGainCart = context.createGain();
-                    broadcastGainCart.gain.value = 1.0;
-                    source.connect(broadcastGainCart);
-                    broadcastGainCart.connect(broadcastMixBus);
-    
-                    // Caminho para o Monitor (volume variável através do nó de ganho do cartwall)
-                    source.connect(monitorCartwallGain);
+                    source.connect(cartwallGain);
                 } catch (e) {
                      if (!(e instanceof DOMException && e.name === 'InvalidStateError')) {
-                        console.error("Erro ao criar a fonte de áudio do cartwall:", e);
+                        console.error("Error creating cartwall source:", e);
                     }
                 }
             }
         });
     }, []);
-    // END: ==================== CORREÇÃO DA ARQUITETURA DE ÁUDIO ====================
 
+    // --- NEW: Effect to apply DSP settings to audio nodes ---
+    useEffect(() => {
+        const { eq, compressor } = dspSettings;
+        const context = audioContextRef.current;
+        if (!context) return;
+        
+        // Apply EQ settings
+        eqFilterNodesRef.current.forEach((filter, index) => {
+            const freq = EQ_BANDS[index];
+            const gain = eq.enabled ? (eq.bands[freq.toString()] || 0) : 0;
+            filter.gain.setTargetAtTime(gain, context.currentTime, 0.01);
+        });
+
+        // Apply Compressor settings
+        const compNode = dspCompressorNodeRef.current;
+        if (compNode) {
+            if (compressor.enabled) {
+                compNode.threshold.setTargetAtTime(compressor.threshold, context.currentTime, 0.01);
+                compNode.knee.setTargetAtTime(compressor.knee, context.currentTime, 0.01);
+                compNode.ratio.setTargetAtTime(compressor.ratio, context.currentTime, 0.01);
+                compNode.attack.setTargetAtTime(compressor.attack, context.currentTime, 0.01);
+                compNode.release.setTargetAtTime(compressor.release, context.currentTime, 0.01);
+            } else {
+                // Set to neutral values to bypass the effect
+                compNode.threshold.setTargetAtTime(0, context.currentTime, 0.01);
+                compNode.knee.setTargetAtTime(0, context.currentTime, 0.01);
+                compNode.ratio.setTargetAtTime(1, context.currentTime, 0.01);
+                compNode.attack.setTargetAtTime(0, context.currentTime, 0.01);
+                compNode.release.setTargetAtTime(0.1, context.currentTime, 0.01);
+            }
+        }
+
+    }, [dspSettings]);
 
     const handleStop = useCallback(() => {
         if ('speechSynthesis' in window) {
@@ -422,7 +468,7 @@ export const App = () => {
                 loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                 loadedRssUrl, loadedSchedulerLastRan, loadedHandleKeys, loadedHandlesData,
                 loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
-                loadedRadioPrograms,
+                loadedRadioPrograms, loadedDSPSettings
             ] = await Promise.all([
                 db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                 db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -446,6 +492,7 @@ export const App = () => {
                 db.getVal<LayoutMode>('settings', 'layoutMode'),
                 db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
                 db.getAllRadioPrograms(),
+                db.getVal<DSPSettings>('settings', 'dspSettings'),
             ]);
 
             if (loadedPlaylist) setPlaylist(loadedPlaylist.map(p => ({...p, file: undefined, isOffline: true })));
@@ -467,6 +514,7 @@ export const App = () => {
             if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
             if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
             if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
+            if (loadedDSPSettings) setDspSettings(loadedDSPSettings);
             
             const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
             if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
@@ -496,7 +544,6 @@ export const App = () => {
     // --- DB Persistence: Save on change ---
     useEffect(() => { 
         if (!isLoading) {
-            // Filter out transient items before saving
             const playlistToSave = playlist.filter(item => !item.transient);
             db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlistToSave));
         }
@@ -508,6 +555,7 @@ export const App = () => {
     useEffect(() => { if (!isLoading) db.setVal('settings', 'layoutMode', layoutMode); }, [layoutMode, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'volume', volume); }, [volume, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'fadeSettings', fadeSettings); }, [fadeSettings, isLoading]);
+    useEffect(() => { if (!isLoading) db.setVal('settings', 'dspSettings', dspSettings); }, [dspSettings, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading]);
@@ -520,23 +568,18 @@ export const App = () => {
     useEffect(() => { if (!isLoading) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading]);
 
-    // Cleanup for Object URLs on unmount
     useEffect(() => {
         return () => {
             Object.values(cartObjectUrlsRef.current).forEach(url => URL.revokeObjectURL(url));
         }
     }, []);
 
-    // --- Theme ---
     useEffect(() => { document.body.className = activeTheme; }, [activeTheme]);
     
-    // --- Audio Engine Initialization ---
-    // A inicialização foi movida para ensureAudioContext. Apenas a limpeza permanece.
     useEffect(() => {
         return () => { audioContextRef.current?.close().catch(console.error); };
     }, []); 
 
-    // --- Volume and Ducking Management ---
     const isAnyCartPadPlaying = useMemo(() => cartPads.some(p => p.isPlaying), [cartPads]);
 
     useEffect(() => {
@@ -553,16 +596,14 @@ export const App = () => {
 
         if (gainA) gainA.gain.value = targetPlayerVolume;
         if (gainB) gainB.gain.value = targetPlayerVolume;
-        // Voz do Brasil e Cartwall usam o volume principal no monitor, sem ducking
         if (gainVoz) gainVoz.gain.value = volume; 
         if (gainCartwall) gainCartwall.gain.value = volume;
 
     }, [volume, isDucking, duckingEnabled, duckingVolume]);
 
-    // --- Mic Source Connection ---
     useEffect(() => {
         const context = audioContextRef.current;
-        const broadcastBus = broadcastMixBusRef.current;
+        const dspInput = dspChainInNodeRef.current;
         const compressor = micCompressorNodeRef.current;
         const monitorGain = micMonitorGainNodeRef.current;
     
@@ -572,11 +613,12 @@ export const App = () => {
                 micSourceNodeRef.current = null;
             }
             if (compressor) {
-                try { compressor.disconnect(); } catch (e) {}
+                try { compressor.disconnect(dspInput!); } catch (e) {}
+                try { compressor.disconnect(monitorGain!); } catch (e) {}
             }
         };
     
-        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain) {
+        if (isMicActive && micStreamRef.current && context && dspInput && compressor && monitorGain) {
             const source = context.createMediaStreamSource(micStreamRef.current);
             micSourceNodeRef.current = source;
             
@@ -585,21 +627,23 @@ export const App = () => {
                 source.connect(compressor);
             }
             
-            // Conecta ao barramento de transmissão SEMPRE
-            mainProcessor.connect(broadcastBus);
+            mainProcessor.connect(dspInput);
             
-            // Conecta ao barramento de monitoramento APENAS se ativado
-            mainProcessor.connect(monitorGain);
+            // Mic monitor path is separate and connects post-main-DSP to monitor bus
+            // No, it should be connected pre-main-DSP to the monitor bus for direct feedback.
+            // Let's stick with the original plan: mic output -> mic monitor gain -> monitor bus
+            // The mic signal also goes into the main DSP chain for broadcast.
+            // Let's correct this. The mic signal needs to be processed and monitored correctly.
+            // Flow: mic source -> mic compressor -> dsp input (for broadcast) AND -> mic monitor gain -> monitor bus (for local feedback)
+            // This is already set up.
         }
         
         return cleanup;
     }, [isMicActive, compressorEnabled, micStreamRef.current]);
 
-    // ATUALIZAÇÃO DO MONITOR DO MICROFONE
     useEffect(() => {
         const monitorGain = micMonitorGainNodeRef.current;
         if (monitorGain) {
-            // Usa o ganho para controlar o monitoramento, evitando reconexões
             monitorGain.gain.value = (isMicActive && monitoringEnabled) ? 1.0 : 0.0;
         }
     }, [isMicActive, monitoringEnabled]);
@@ -615,7 +659,6 @@ export const App = () => {
             return;
         }
     
-        // Step 1: Determine the state of played tracks and the playlist *after* this track finishes.
         const newPlayedTracks = finishedTrack ? new Set(playedTracks).add(finishedTrack.id) : new Set(playedTracks);
         const shouldRemoveFinishedTrack = finishedTrack?.transient === true || finishedTrack?.isSnippet === true;
         
@@ -623,23 +666,19 @@ export const App = () => {
             ? playlist.filter(p => p.id !== finishedTrack.id)
             : playlist;
     
-        // Adjust where the search for the next track should begin.
         const searchStartIndex = shouldRemoveFinishedTrack
             ? currentTrackIndex 
             : currentTrackIndex + 1;
     
-        // Step 2: Find the index of the next valid, playable track.
         let nextIndex = -1;
         for (let i = searchStartIndex; i < futurePlaylist.length; i++) {
             const item = futurePlaylist[i];
-            // This is the crucial check: skip if already played, offline, or marked as a duplicate.
             if (!newPlayedTracks.has(item.id) && !item.isOffline && !item.isDuplicate) {
                 nextIndex = i;
                 break;
             }
         }
     
-        // Step 3: Handle the end of the playlist.
         if (nextIndex === -1) {
             if (repeatMode === 'all' && futurePlaylist.length > 0) {
                 const playlistForRepeat = futurePlaylist.filter(p => !p.transient && !p.isSnippet);
@@ -663,7 +702,6 @@ export const App = () => {
             return;
         }
     
-        // Step 4: A valid next track was found. Commit all state changes at once.
         setPlaylist(futurePlaylist);
         setPlayedTracks(newPlayedTracks);
         setCurrentTrackIndex(nextIndex);
@@ -674,7 +712,7 @@ export const App = () => {
     const handleStopVozDoBrasil = useCallback(() => {
         if (vozBrasilAudioRef.current) {
             vozBrasilAudioRef.current.pause();
-            vozBrasilAudioRef.current.src = ''; // Libera o recurso
+            vozBrasilAudioRef.current.src = '';
         }
         if (vozBrasilTimerRef.current) {
             clearInterval(vozBrasilTimerRef.current);
@@ -683,14 +721,12 @@ export const App = () => {
         setIsVozBrasilActive(false);
         setVozBrasilRemainingTime(0);
     
-        // Retoma a reprodução da playlist se estava tocando antes
         const { wasPlaying } = preVozBrasilStateRef.current;
         if (wasPlaying) {
-            handleNextTrack(true); // Força a próxima faixa
+            handleNextTrack(true);
         }
     }, [handleNextTrack]);
     
-    // Timer para Voz do Brasil
     useEffect(() => {
         if (isVozBrasilActive && vozBrasilRemainingTime > 0) {
             vozBrasilTimerRef.current = window.setInterval(() => {
@@ -713,17 +749,12 @@ export const App = () => {
     
     const playNextVozDoBrasilStream = useCallback(async (urls: string[], index: number) => {
         if (index >= urls.length) {
-            // Todas as URLs falharam
             setConfirmation({
                 title: "Erro na Transmissão",
                 message: "Falha ao carregar o stream da Voz do Brasil. Todas as fontes alternativas falharam.",
                 isAlert: true,
                 onConfirm: () => {
-                    // FIX: Close the modal *first*, then stop the service.
-                    // This prevents a race condition where stopping the service before closing the modal
-                    // could cause the UI to hang.
                     setConfirmation(null);
-                    // Use a timeout to ensure the state update for closing the modal processes first.
                     setTimeout(() => handleStopVozDoBrasil(), 0);
                 },
             });
@@ -737,12 +768,10 @@ export const App = () => {
         audio.src = urls[index];
         try {
             await audio.play();
-            // Sucesso
             setIsVozBrasilActive(true);
             setVozBrasilRemainingTime(VOZ_DO_BRASIL_DURATION_SECONDS);
         } catch (error) {
             console.error(`Falha ao carregar stream ${urls[index]}:`, error);
-            // Tenta o próximo
             playNextVozDoBrasilStream(urls, index + 1);
         }
     }, [handleStopVozDoBrasil]);
@@ -756,12 +785,9 @@ export const App = () => {
         }
         preVozBrasilStateRef.current = { wasPlaying, trackIndex: currentTrackIndex };
         setIsPlaying(false);
-        setCurrentTrackIndex(-1); // Limpa a faixa atual da exibição
+        setCurrentTrackIndex(-1);
     
-        if (vozBrasilAudioRef.current) {
-            vozBrasilAudioRef.current.onerror = () => playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 1);
-            playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 0);
-        }
+        playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 0);
     }, [isPlaying, currentTrackIndex, playNextVozDoBrasilStream, ensureAudioContext]);
 
     const generateTeaserItems = useCallback(async (config: TeaserConfig, playlistSnapshot: PlaylistItem[], snapshotIndex: number): Promise<PlaylistItem[]> => {
@@ -845,7 +871,6 @@ export const App = () => {
         return teaserItems;
     }, [libraryTree]);
 
-    // --- Placeholder Resolution Logic ---
     const resolvePlaceholderAtIndex = useCallback(async (placeholderIndex: number): Promise<boolean> => {
         const placeholder = playlist[placeholderIndex];
         if (!placeholder || (placeholder.type !== 'event_placeholder' && placeholder.type !== 'bloco_comercial_placeholder') || placeholder.isResolving) {
@@ -988,7 +1013,6 @@ export const App = () => {
             } catch (e) { console.error("Error resolving playlist event:", e); }
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-             // FIX: The `config` variable was not defined here. It should be `teaserConfig`.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -1019,7 +1043,6 @@ export const App = () => {
         return true;
     }, [playlist, libraryTree, weather, generateTeaserItems, handleStartVozDoBrasil]);
     
-    // --- Main Playback Logic (useLayoutEffect for timing-critical updates) ---
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
@@ -1027,8 +1050,7 @@ export const App = () => {
             ensureAudioContext();
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
 
-            // Log the track that is about to play
-            if (currentTrack.duration > 0) { // Don't log placeholders
+            if (currentTrack.duration > 0) {
                 db.addLogEntry({
                     source: 'Playlist',
                     type: currentTrack.isStream ? 'stream' : (currentTrack.type === 'commercial' ? 'commercial' : (currentTrack.type === 'vignette' ? 'vignette' : 'music')),
@@ -1108,6 +1130,25 @@ export const App = () => {
     
         runPlayback();
     }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext]);
+
+    const handlePlayerError = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        const error = e.currentTarget.error;
+        console.error("Audio player error:", error, currentTrack);
+    
+        if (currentTrack?.isStream) {
+            setConfirmation({
+                title: "Erro de Stream",
+                message: `Não foi possível carregar o stream "${currentTrack.name}". Verifique a URL e a conexão.`,
+                isAlert: true,
+                onConfirm: () => {
+                    setConfirmation(null);
+                    setTimeout(() => handleNextTrack(true), 0);
+                }
+            });
+        } else {
+            handleNextTrack(true);
+        }
+    };
 
     const handlePlayPause = () => {
         ensureAudioContext();
@@ -1227,7 +1268,7 @@ export const App = () => {
                     groups.get(key)!.push(track);
                 });
 
-                if (groups.size <= 1) { // Not enough groups to alternate, do standard shuffle instead
+                if (groups.size <= 1) {
                     shuffledPart = [...toShufflePart];
                     for (let i = shuffledPart.length - 1; i > 0; i--) {
                         const j = Math.floor(Math.random() * (i + 1));
@@ -1272,7 +1313,6 @@ export const App = () => {
         });
     };
 
-    // --- Audio Element Event Handlers ---
     const handleMetadata = (e: React.SyntheticEvent<HTMLAudioElement>) => {
         const audio = e.currentTarget;
         if (currentTrack?.isStream) {
@@ -1319,7 +1359,6 @@ export const App = () => {
         }
     };
 
-    // --- FADE & SILENCE DETECTION ENGINE ---
     useEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream) {
@@ -1331,10 +1370,9 @@ export const App = () => {
             return;
         }
 
-        // 1. Silence Detection
         if (activeAudio.duration > 30) {
             const timeUntilEnd = activeAudio.duration - activeAudio.currentTime;
-            if (timeUntilEnd < 15) { // Check only in the last 15 seconds
+            if (timeUntilEnd < 15) {
                 const activeAnalyser = masterAnalyserNodeRef.current;
                 if (activeAnalyser) {
                     const bufferLength = activeAnalyser.frequencyBinCount;
@@ -1347,7 +1385,7 @@ export const App = () => {
                     }
                     const rms = Math.sqrt(sum / bufferLength);
 
-                    const SILENCE_THRESHOLD = 0.005; // ~ -46dB, very quiet
+                    const SILENCE_THRESHOLD = 0.005;
                     const SILENCE_DURATION_MS = 1800;
                     
                     if (rms < SILENCE_THRESHOLD) {
@@ -1364,11 +1402,10 @@ export const App = () => {
                     }
                 }
             } else {
-                silenceStartTimeRef.current = null; // Reset if not in the checking window
+                silenceStartTimeRef.current = null;
             }
         }
     
-        // 2. Fade Transition Logic
         if (!fadeSettings.enabled || isTransitioningRef.current) return;
         
         if (currentTrack?.type !== 'music' || currentTrack.isSnippet) return;
@@ -1565,7 +1602,6 @@ export const App = () => {
         
     }, [libraryTree, playlist, scanForDuplicatesAndPrompt]);
     
-    // --- Playlist Manipulation ---
     const handleClearPlaylist = () => {
         setConfirmation({
             title: "Limpar Playlist",
@@ -1573,7 +1609,7 @@ export const App = () => {
             onConfirm: () => {
                 handleStop();
                 setPlaylist([]);
-                db.setVal('playlist', 'currentPlaylist', []); // Explicitly save empty array
+                db.setVal('playlist', 'currentPlaylist', []);
                 setConfirmation(null);
             },
             confirmButtonClass: 'btn-confirm-delete'
@@ -1592,7 +1628,7 @@ export const App = () => {
             : -1;
 
         setPlaylist(newPlaylist);
-        db.setVal('playlist', 'currentPlaylist', stripFileObjects(newPlaylist)); // Explicitly save
+        db.setVal('playlist', 'currentPlaylist', stripFileObjects(newPlaylist));
         setCurrentTrackIndex(newCurrentTrackIndex);
     }, [playlist, currentTrackIndex, playedTracks]);
 
@@ -1613,7 +1649,6 @@ export const App = () => {
         });
     };
 
-    // --- Insert Vignettes ---
     const handleInsertVignettes = async (vignetteFolder: FileNode, frequency: number) => {
         const startIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
         const untouchedPart = playlist.slice(0, startIndex);
@@ -1668,7 +1703,6 @@ export const App = () => {
         setPlaylist([...untouchedPart, ...processedPlaylistPart]);
     };
     
-    // --- Library Management & Hydration ---
     useEffect(() => {
         if (isLoading) return;
         if (isHydrated) return;
@@ -1884,7 +1918,6 @@ export const App = () => {
         try {
             const options = { mode: 'read' as const };
             if ((await rootHandle.requestPermission(options)) === 'granted') {
-                // Permission granted, re-hydrate the library
                 setIsHydrated(false);
             } else {
                 setConfirmation({ title: "Permissão Negada", message: "O acesso à pasta foi negado. A pasta continuará indisponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
@@ -1894,7 +1927,6 @@ export const App = () => {
         }
     }, [categorizedHandles]);
 
-    // --- Context Menus ---
     const handleContextMenu = (e: React.MouseEvent, target: any) => {
         e.preventDefault();
         
@@ -1911,7 +1943,7 @@ export const App = () => {
             }
 
             if (isCurrentlyPlaying) {
-                // No actions for the currently playing track.
+                // No actions
             } else if (isActuallyPlayed) {
                 actions.push({ id: 'delete_from_playlist', label: 'Remover da Playlist', icon: 'delete', type: 'destructive' });
             } else if (isMarkedAsPlayed) {
@@ -1944,7 +1976,7 @@ export const App = () => {
                 mode: 'CONTENT_ASSISTANT',
                 prompt: `Crie um texto curto para rádio com curiosidades sobre a música "${getTitleFromFileName(item.name)}". O texto deve ser puramente informativo, para o locutor ler.`,
                 targetItemName: item.name,
-                insertIndex: 0, // Not used anymore
+                insertIndex: 0,
             });
         } else if (actionId === 'mark_as_played') {
             const item = target as PlaylistItem;
@@ -2060,26 +2092,23 @@ export const App = () => {
     };
     
     useEffect(() => {
-        if (!contextMenu) return; // Só adiciona o listener quando o menu está aberto
+        if (!contextMenu) return;
 
         const handleClickOutside = (event: MouseEvent) => {
-            // Se o alvo do clique (ou um de seus pais) não for o menu, fecha o menu.
             const target = event.target as HTMLElement;
             if (!target.closest('.context-menu')) {
                 setContextMenu(null);
             }
         };
 
-        // Usa 'mousedown' que dispara para qualquer botão do mouse.
         document.addEventListener('mousedown', handleClickOutside);
 
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
         };
-    }, [contextMenu]); // A dependência garante que o listener é adicionado/removido corretamente.
+    }, [contextMenu]);
 
 
-    // --- Playlist Saving/Loading ---
     const handleSavePlaylist = async () => {
         if (playlist.length === 0) {
             setConfirmation({
@@ -2167,9 +2196,8 @@ export const App = () => {
         reader.readAsText(file);
     };
 
-    // --- Scheduler Event Management ---
     const handleSaveSchedulerEvent = (eventToSave: SchedulerEvent) => {
-        if (eventToSave.id) { // It's an update to an existing event
+        if (eventToSave.id) {
             setSchedulerEvents(prev => 
                 prev.map(e => e.id === eventToSave.id ? eventToSave : e)
             );
@@ -2177,7 +2205,7 @@ export const App = () => {
                 ...prev,
                 [eventToSave.id]: Math.floor(Date.now() / 60000)
             }));
-        } else { // It's a new event
+        } else {
             const newEvent = { ...eventToSave, id: `evt_${Date.now()}` };
             setSchedulerEvents(prev => [...prev, newEvent]);
             setSchedulerLastRan(prev => ({
@@ -2199,11 +2227,10 @@ export const App = () => {
         });
     };
 
-    // --- Cartwall ---
     const findCategoryForPath = (path: string): string | null => {
         const normalizedPath = normPath(path);
         for (const [category, rootNodes] of Object.entries(libraryTree)) {
-            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes).flat();
+            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
             for (const rootNode of nodesToCheck) {
                 if (normalizedPath.startsWith(normPath(rootNode.path))) {
                     return category;
@@ -2234,19 +2261,18 @@ export const App = () => {
         if (!cartSourceNodeRefs.current[padIndex]) {
             try {
                 const source = context.createMediaElementSource(audio);
-                source.connect(broadcastMixBusRef.current!); // Connect to broadcast
-                source.connect(monitorCartwallGainNodeRef.current!); // Connect to monitor
+                source.connect(monitorCartwallGainNodeRef.current!);
                 cartSourceNodeRefs.current[padIndex] = source;
             } catch (e) {
                 if (!(e instanceof DOMException && e.name === 'InvalidStateError')) {
-                    console.error("Erro ao criar a fonte de áudio do cartwall:", e);
+                    console.error("Error creating cartwall source:", e);
                 }
             }
         }
     
         audio.pause();
         audio.currentTime = 0;
-        audio.play().catch(e => console.error("Erro ao tocar áudio do cartwall:", e));
+        audio.play().catch(e => console.error("Error playing cartwall audio:", e));
     };
 
     const handlePadDrop = async (padNum: number, path: string) => {
@@ -2315,10 +2341,8 @@ export const App = () => {
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [cartPads]);
+    }, [cartPads, handlePadClick]);
 
-
-    // --- Mic Controls ---
     const getMediaDevices = useCallback(async () => {
         try {
             const devices = await navigator.mediaDevices.enumerateDevices();
@@ -2359,11 +2383,9 @@ export const App = () => {
         }
     };
     
-    // --- LIFTED BROADCASTING LOGIC (DEFINITIVE FIX with LAME.js) ---
     const handleToggleBroadcast = useCallback(async (activate: boolean) => {
         const activeEncoder = encoders.find(e => e.enabled);
     
-        // --- Deactivating ---
         if (!activate || !activeEncoder) {
             console.log('[Broadcast] Deactivating broadcast.');
             setIsBroadcasting(false);
@@ -2387,7 +2409,6 @@ export const App = () => {
             return;
         }
     
-        // --- Activating ---
         console.log('[Broadcast] Activating broadcast for encoder:', activeEncoder.name);
         ensureAudioContext();
         const context = audioContextRef.current;
@@ -2438,7 +2459,7 @@ export const App = () => {
                             
                             const mp3Data = mp3EncoderRef.current.encodeBuffer(pcmInt16);
                             if (mp3Data.length > 0) {
-                                ws.send(mp3Data); // Send the Int8Array directly
+                                ws.send(mp3Data);
                             }
                         }
                     }
@@ -2492,7 +2513,6 @@ export const App = () => {
     
         ws.onclose = (event) => {
             console.log(`[Broadcast] WebSocket to proxy closed. Code: ${event.code}, Reason: ${event.reason}`);
-            // Apenas desative se a intenção não era parar.
             if (isBroadcasting) {
                 handleToggleBroadcast(false);
             }
@@ -2500,8 +2520,6 @@ export const App = () => {
     
     }, [encoders, isBroadcasting, ensureAudioContext]);
 
-
-    // --- Ticker Logic ---
     useEffect(() => {
         const moduleEnabled = tickerModules.find(m => m.id === 'rss')?.enabled;
         if (!rssFeedUrl || !moduleEnabled) {
@@ -2527,7 +2545,7 @@ export const App = () => {
             }
         };
         fetchRss();
-        const intervalId = setInterval(fetchRss, 15 * 60 * 1000); // Fetch every 15 mins
+        const intervalId = setInterval(fetchRss, 15 * 60 * 1000);
         return () => clearInterval(intervalId);
     }, [rssFeedUrl, tickerModules]);
 
@@ -2535,7 +2553,7 @@ export const App = () => {
         if (rssHeadlines.length === 0) return;
         const intervalId = setInterval(() => {
             setCurrentRssIndex(prev => (prev + 1) % rssHeadlines.length);
-        }, 30 * 1000); // Change headline every 30 seconds
+        }, 30 * 1000);
         return () => clearInterval(intervalId);
     }, [rssHeadlines]);
 
@@ -2564,7 +2582,7 @@ export const App = () => {
         };
 
         fetchRates();
-        const intervalId = setInterval(fetchRates, 60 * 60 * 1000); // Fetch every hour
+        const intervalId = setInterval(fetchRates, 60 * 60 * 1000);
         return () => clearInterval(intervalId);
     }, [exchangeRateApiKey, tickerModules]);
 
@@ -2603,7 +2621,6 @@ export const App = () => {
 
     const isTickerEnabled = tickerModules.some(m => m.enabled);
 
-    // --- NEW: Radio Program Handlers ---
     const handleSaveRadioProgram = async (program: RadioProgram) => {
         await db.saveRadioProgram(program);
         setRadioPrograms(prev => {
@@ -2631,7 +2648,6 @@ export const App = () => {
         });
     };
 
-    // --- NEW: Effect to check current program ---
     useEffect(() => {
         const checkCurrentProgram = () => {
             const now = new Date();
@@ -2656,8 +2672,8 @@ export const App = () => {
 
     return (
         <div className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
-            <audio ref={audioRefA} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
-            <audio ref={audioRefB} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
+            <audio ref={audioRefA} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata} onError={handlePlayerError}></audio>
+            <audio ref={audioRefB} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata} onError={handlePlayerError}></audio>
             <audio ref={vozBrasilAudioRef} crossOrigin="anonymous"></audio>
             {cartPads.map((pad, index) => (
                 <audio 
@@ -2684,6 +2700,7 @@ export const App = () => {
                 onOpenOptions={() => setIsOptionsModalOpen(true)}
                 onOpenLayoutOptions={() => setIsLayoutModalOpen(true)}
                 onOpenFadeOptions={() => setIsFadeOptionsModalOpen(true)}
+                onOpenDSP={() => setIsDSPModalOpen(true)}
                 onOpenTeaser={() => setIsTeaserModalOpen(true)}
                 onOpenStreamModal={() => setIsStreamModalOpen(true)}
                 onOpenTickerOptions={() => setIsTickerOptionsModalOpen(true)}
@@ -2785,7 +2802,6 @@ export const App = () => {
 
             {isTickerEnabled && <Ticker items={tickerItems} />}
             
-            {/* --- Modals --- */}
             {isCategorySelectionOpen && <CategorySelectionModal isOpen={isCategorySelectionOpen} onClose={() => setIsCategorySelectionOpen(false)} onSelectCategory={handleCategorySelected} />}
             {isSubcategoryModalOpen && (
                 <SubcategoryModal
@@ -2844,10 +2860,7 @@ export const App = () => {
             {coPilotModalConfig && <CoPilotModal isOpen={!!coPilotModalConfig} onClose={() => setCoPilotModalConfig(null)} config={coPilotModalConfig} geminiApiKey={geminiApiKey} />}
             {isRadioProgramModalOpen && <RadioProgramModal isOpen={isRadioProgramModalOpen} onClose={() => setIsRadioProgramModalOpen(false)} programs={radioPrograms} onSaveProgram={handleSaveRadioProgram} onDeleteProgram={handleDeleteRadioProgram} />}
             {isAILogsModalOpen && <AILogsModal isOpen={isAILogsModalOpen} onClose={() => setIsAILogsModalOpen(false)} />}
+            {isDSPModalOpen && <DSPModal isOpen={isDSPModalOpen} onClose={() => setIsDSPModalOpen(false)} settings={dspSettings} onSettingsChange={setDspSettings} />}
         </div>
     );
 }
-
-// FIX: Export 'App' as a named export instead of a default export.
-// The 'App' component is already exported on line 178. This export is redundant and causes a redeclaration error.
-// export { App };

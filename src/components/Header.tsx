@@ -33,6 +33,7 @@ export const Header = ({
     onOpenOptions,
     onOpenLayoutOptions,
     onOpenFadeOptions,
+    onOpenDSP,
     onOpenTeaser,
     onOpenStreamModal,
     onOpenTickerOptions,
@@ -61,6 +62,7 @@ export const Header = ({
     onOpenOptions: () => void;
     onOpenLayoutOptions: () => void;
     onOpenFadeOptions: () => void;
+    onOpenDSP: () => void;
     onOpenTeaser: () => void;
     onOpenStreamModal: () => void;
     onOpenTickerOptions: () => void;
@@ -117,6 +119,7 @@ export const Header = ({
                      <div className="nav-item-dropdown">
                         <div className="nav-item"><Icon name="apps"/> Utilitários</div>
                         <div className="dropdown-content">
+                            <div className="dropdown-item" onClick={onOpenDSP}><Icon name="equalizer"/> Processamento de Áudio (DSP)</div>
                             <div className="dropdown-item" onClick={onOpenCoPilot}><Icon name="support_agent"/> Co-piloto IA (Conteúdo)</div>
                             <div className="dropdown-item" onClick={onOpenRadioProgram}><Icon name="event_note"/> Programação da Rádio</div>
                             <div className="dropdown-item" onClick={onOpenAILogs}><Icon name="history"/> Histórico da IA</div>

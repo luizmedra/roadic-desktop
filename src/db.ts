@@ -155,6 +155,25 @@ export async function getAllAILogs(): Promise<AILogEntry[]> {
     return allLogs.reverse(); // Most recent first
 }
 
+export async function clearAILogs(): Promise<void> {
+    const db = await initDB();
+    await db.clear('ai_logs');
+}
+
+export async function deleteAILogsInRange(startDate: Date, endDate: Date): Promise<void> {
+    const db = await initDB();
+    const range = IDBKeyRange.bound(startDate.getTime(), endDate.getTime());
+    const tx = db.transaction('ai_logs', 'readwrite');
+    const index = tx.store.index('timestamp');
+    let cursor = await index.openCursor(range);
+    while (cursor) {
+        cursor.delete();
+        cursor = await cursor.continue();
+    }
+    await tx.done;
+}
+
+
 // --- RADIO PROGRAM FUNCTIONS ---
 export async function saveRadioProgram(program: RadioProgram): Promise<void> {
     const db = await initDB();
