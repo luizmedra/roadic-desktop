@@ -1,8 +1,8 @@
 // FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry } from './types';
-import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URL, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram } from './types';
+import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
 
@@ -31,6 +31,9 @@ import { CategorySelectionModal } from './components/modals/CategorySelectionMod
 import { LayoutModal } from './components/modals/LayoutModal';
 import { ReportsModal } from './components/modals/ReportsModal';
 import { SubcategoryModal } from './components/modals/SubcategoryModal';
+import { CoPilotModal } from './components/modals/CoPilotModal';
+import { RadioProgramModal } from './components/modals/RadioProgramModal';
+import { AILogsModal } from './components/modals/AILogsModal';
 
 
 // --- Library Manager Modal Component ---
@@ -115,7 +118,8 @@ const toFileURL = (filePath: string): string | null => {
     return null;
 };
 
-const App = () => {
+
+export const App = () => {
     const [isLoading, setIsLoading] = useState(true);
     const [isHydrated, setIsHydrated] = useState(false);
     const [activeTheme, setActiveTheme] = useState('dark-theme');
@@ -148,7 +152,9 @@ const App = () => {
     const [isCategorySelectionOpen, setIsCategorySelectionOpen] = useState(false);
     const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
     const [isSubcategoryModalOpen, setIsSubcategoryModalOpen] = useState(false);
-
+    const [coPilotModalConfig, setCoPilotModalConfig] = useState<CoPilotModalConfig | null>(null);
+    const [isRadioProgramModalOpen, setIsRadioProgramModalOpen] = useState(false);
+    const [isAILogsModalOpen, setIsAILogsModalOpen] = useState(false);
 
     // Data and Config States
     const [schedulerEvents, setSchedulerEvents] = useState<SchedulerEvent[]>([]);
@@ -156,6 +162,7 @@ const App = () => {
     const [encoders, setEncoders] = useState<Encoder[]>([]);
     const [openWeatherApiKey, setOpenWeatherApiKey] = useState('646c68dc178a72ff1dc7582ad7ab94cd');
     const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
+    const [geminiApiKey, setGeminiApiKey] = useState('');
     const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ enabled: true, overlap: 6, fadeOut: 3, minDuration: 15 });
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
         enabled: false,
@@ -210,6 +217,10 @@ const App = () => {
     // --- LIFTED STATE: Broadcasting ---
     const [isBroadcasting, setIsBroadcasting] = useState(false);
 
+    // --- NEW: Radio Program State ---
+    const [radioPrograms, setRadioPrograms] = useState<RadioProgram[]>([]);
+    const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
+
 
     // --- Refs ---
     const playlistLoadInputRef = useRef<HTMLInputElement>(null);
@@ -230,6 +241,7 @@ const App = () => {
 
     // Voz do Brasil Refs
     const vozBrasilAudioRef = useRef<HTMLAudioElement>(null);
+    const vozBrasilTimerRef = useRef<number | null>(null);
     const preVozBrasilStateRef = useRef({ wasPlaying: false, trackIndex: -1 });
 
     // --- START: NEW AUDIO GRAPH REFS ---
@@ -383,6 +395,9 @@ const App = () => {
 
 
     const handleStop = useCallback(() => {
+        if ('speechSynthesis' in window) {
+            speechSynthesis.cancel();
+        }
         setIsPlaying(false);
         setAutoPlay(false);
         if (audioRefA.current) { audioRefA.current.pause(); audioRefA.current.currentTime = 0; }
@@ -403,10 +418,11 @@ const App = () => {
             await db.initDB();
             const [
                 loadedPlaylist, loadedCartwall, loadedScheduler, loadedTheme, loadedVolume, 
-                loadedFade, loadedEncoders, loadedWeatherApiKey, loadedExchangeRateApiKey, loadedDuckingVol, 
+                loadedFade, loadedEncoders, loadedWeatherApiKey, loadedExchangeRateApiKey, loadedGeminiApiKey, loadedDuckingVol, 
                 loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                 loadedRssUrl, loadedSchedulerLastRan, loadedHandleKeys, loadedHandlesData,
                 loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
+                loadedRadioPrograms,
             ] = await Promise.all([
                 db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                 db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -417,6 +433,7 @@ const App = () => {
                 db.getVal<Encoder[]>('settings', 'encoders'),
                 db.getVal<string>('settings', 'openWeatherApiKey'),
                 db.getVal<string>('settings', 'exchangeRateApiKey'),
+                db.getVal<string>('settings', 'geminiApiKey'),
                 db.getVal<number>('settings', 'duckingVolume'),
                 db.getVal<boolean>('settings', 'duckingEnabled'),
                 db.getVal<boolean>('settings', 'monitoringEnabled'),
@@ -428,6 +445,7 @@ const App = () => {
                 db.getVal<RepetitionRules>('settings', 'repetitionRules'),
                 db.getVal<LayoutMode>('settings', 'layoutMode'),
                 db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
+                db.getAllRadioPrograms(),
             ]);
 
             if (loadedPlaylist) setPlaylist(loadedPlaylist.map(p => ({...p, file: undefined, isOffline: true })));
@@ -440,6 +458,7 @@ const App = () => {
             if (loadedEncoders) setEncoders(loadedEncoders);
             if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
             if (loadedExchangeRateApiKey) setExchangeRateApiKey(loadedExchangeRateApiKey);
+            if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
             if (loadedDuckingVol !== undefined) setDuckingVolume(loadedDuckingVol);
             if (loadedDuckingEnabled !== undefined) setDuckingEnabled(loadedDuckingEnabled);
             if (loadedMonitoringEnabled !== undefined) setMonitoringEnabled(loadedMonitoringEnabled);
@@ -447,6 +466,7 @@ const App = () => {
             if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
             if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
             if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
+            if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
             
             const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
             if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
@@ -491,6 +511,7 @@ const App = () => {
     useEffect(() => { if (!isLoading) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading]);
+    useEffect(() => { if (!isLoading) db.setVal('settings', 'geminiApiKey', geminiApiKey); }, [geminiApiKey, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'duckingEnabled', duckingEnabled); }, [duckingEnabled, isLoading]);
     useEffect(() => { if (!isLoading) db.setVal('settings', 'monitoringEnabled', monitoringEnabled); }, [monitoringEnabled, isLoading]);
@@ -653,69 +674,95 @@ const App = () => {
     const handleStopVozDoBrasil = useCallback(() => {
         if (vozBrasilAudioRef.current) {
             vozBrasilAudioRef.current.pause();
-            vozBrasilAudioRef.current.src = '';
+            vozBrasilAudioRef.current.src = ''; // Libera o recurso
+        }
+        if (vozBrasilTimerRef.current) {
+            clearInterval(vozBrasilTimerRef.current);
+            vozBrasilTimerRef.current = null;
         }
         setIsVozBrasilActive(false);
         setVozBrasilRemainingTime(0);
-
+    
+        // Retoma a reprodução da playlist se estava tocando antes
         const { wasPlaying } = preVozBrasilStateRef.current;
         if (wasPlaying) {
-            handleNextTrack(true); 
+            handleNextTrack(true); // Força a próxima faixa
         }
     }, [handleNextTrack]);
-
-    // Timer for Voz do Brasil
+    
+    // Timer para Voz do Brasil
     useEffect(() => {
-        if (!isVozBrasilActive) return;
-
-        const timerId = setInterval(() => {
-            setVozBrasilRemainingTime(prev => {
-                if (prev <= 1) {
-                    handleStopVozDoBrasil();
-                    return 0;
-                }
-                return prev - 1;
-            });
-        }, 1000);
-
-        return () => clearInterval(timerId);
-    }, [isVozBrasilActive, handleStopVozDoBrasil]);
-
-    const handleVozBrasilError = useCallback((e: React.SyntheticEvent<HTMLAudioElement, Event>) => {
-        if (isVozBrasilActive) {
-            console.error("Voz do Brasil stream error:", e);
+        if (isVozBrasilActive && vozBrasilRemainingTime > 0) {
+            vozBrasilTimerRef.current = window.setInterval(() => {
+                setVozBrasilRemainingTime(prev => {
+                    if (prev <= 1) {
+                        handleStopVozDoBrasil();
+                        return 0;
+                    }
+                    return prev - 1;
+                });
+            }, 1000);
+        }
+        return () => {
+            if (vozBrasilTimerRef.current) {
+                clearInterval(vozBrasilTimerRef.current);
+                vozBrasilTimerRef.current = null;
+            }
+        };
+    }, [isVozBrasilActive, vozBrasilRemainingTime, handleStopVozDoBrasil]);
+    
+    const playNextVozDoBrasilStream = useCallback(async (urls: string[], index: number) => {
+        if (index >= urls.length) {
+            // Todas as URLs falharam
             setConfirmation({
                 title: "Erro na Transmissão",
-                message: "Falha ao carregar o stream da Voz do Brasil.",
+                message: "Falha ao carregar o stream da Voz do Brasil. Todas as fontes alternativas falharam.",
                 isAlert: true,
                 onConfirm: () => {
-                    handleStopVozDoBrasil();
+                    // FIX: Close the modal *first*, then stop the service.
+                    // This prevents a race condition where stopping the service before closing the modal
+                    // could cause the UI to hang.
                     setConfirmation(null);
+                    // Use a timeout to ensure the state update for closing the modal processes first.
+                    setTimeout(() => handleStopVozDoBrasil(), 0);
                 },
             });
+            return;
         }
-    }, [handleStopVozDoBrasil, isVozBrasilActive]);
+    
+        const audio = vozBrasilAudioRef.current;
+        if (!audio) return;
+    
+        console.log(`Tentando stream da Voz do Brasil: ${urls[index]}`);
+        audio.src = urls[index];
+        try {
+            await audio.play();
+            // Sucesso
+            setIsVozBrasilActive(true);
+            setVozBrasilRemainingTime(VOZ_DO_BRASIL_DURATION_SECONDS);
+        } catch (error) {
+            console.error(`Falha ao carregar stream ${urls[index]}:`, error);
+            // Tenta o próximo
+            playNextVozDoBrasilStream(urls, index + 1);
+        }
+    }, [handleStopVozDoBrasil]);
     
     const handleStartVozDoBrasil = useCallback(() => {
         ensureAudioContext();
-        // Stop current playback if any
-        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         const wasPlaying = isPlaying;
-        if (wasPlaying && activeAudio) {
-            activeAudio.pause();
+        if (wasPlaying) {
+            const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+            if (activeAudio) activeAudio.pause();
         }
         preVozBrasilStateRef.current = { wasPlaying, trackIndex: currentTrackIndex };
         setIsPlaying(false);
-        setCurrentTrackIndex(-1); // To clear the current track display
-
-        // Start Voz do Brasil stream
+        setCurrentTrackIndex(-1); // Limpa a faixa atual da exibição
+    
         if (vozBrasilAudioRef.current) {
-            vozBrasilAudioRef.current.src = VOZ_DO_BRASIL_STREAM_URL;
-            vozBrasilAudioRef.current.play().catch(handleVozBrasilError);
-            setIsVozBrasilActive(true);
-            setVozBrasilRemainingTime(VOZ_DO_BRASIL_DURATION_SECONDS);
+            vozBrasilAudioRef.current.onerror = () => playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 1);
+            playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 0);
         }
-    }, [isPlaying, currentTrackIndex, handleVozBrasilError, ensureAudioContext]);
+    }, [isPlaying, currentTrackIndex, playNextVozDoBrasilStream, ensureAudioContext]);
 
     const generateTeaserItems = useCallback(async (config: TeaserConfig, playlistSnapshot: PlaylistItem[], snapshotIndex: number): Promise<PlaylistItem[]> => {
         const {
@@ -1064,6 +1111,9 @@ const App = () => {
 
     const handlePlayPause = () => {
         ensureAudioContext();
+        if (isPlaying && 'speechSynthesis' in window) {
+            speechSynthesis.cancel();
+        }
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!audio) return;
 
@@ -1856,6 +1906,10 @@ const App = () => {
             const isCurrentlyPlaying = item.id === currentTrack?.id;
             const isMarkedAsPlayed = item.isDuplicate === true;
 
+            if (item.type === 'music' && !isCurrentlyPlaying) {
+                actions.push({ id: 'copilot_research', label: 'Pesquisar Conteúdo (IA)', icon: 'support_agent' });
+            }
+
             if (isCurrentlyPlaying) {
                 // No actions for the currently playing track.
             } else if (isActuallyPlayed) {
@@ -1884,7 +1938,15 @@ const App = () => {
     };
 
     const handleContextMenuAction = (actionId: string, target: any) => {
-        if (actionId === 'mark_as_played') {
+        if (actionId === 'copilot_research') {
+            const item = target as PlaylistItem;
+            setCoPilotModalConfig({
+                mode: 'CONTENT_ASSISTANT',
+                prompt: `Crie um texto curto para rádio com curiosidades sobre a música "${getTitleFromFileName(item.name)}" do artista "${item.artist || 'desconhecido'}". O texto deve ser puramente informativo, para o locutor ler.`,
+                targetItemName: item.name,
+                insertIndex: 0, // Not used anymore
+            });
+        } else if (actionId === 'mark_as_played') {
             const item = target as PlaylistItem;
             setPlaylist(p => p.map(i => i.id === item.id ? { ...i, isDuplicate: true } : i));
         } else if (actionId === 'release_to_play') {
@@ -1998,14 +2060,24 @@ const App = () => {
     };
     
     useEffect(() => {
-        const closeMenu = () => setContextMenu(null);
-        window.addEventListener('click', closeMenu);
-        window.addEventListener('contextmenu', closeMenu, { capture: true });
-        return () => {
-            window.removeEventListener('click', closeMenu);
-            window.removeEventListener('contextmenu', closeMenu, { capture: true });
+        if (!contextMenu) return; // Só adiciona o listener quando o menu está aberto
+
+        const handleClickOutside = (event: MouseEvent) => {
+            // Se o alvo do clique (ou um de seus pais) não for o menu, fecha o menu.
+            const target = event.target as HTMLElement;
+            if (!target.closest('.context-menu')) {
+                setContextMenu(null);
+            }
         };
-    }, []);
+
+        // Usa 'mousedown' que dispara para qualquer botão do mouse.
+        document.addEventListener('mousedown', handleClickOutside);
+
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+        };
+    }, [contextMenu]); // A dependência garante que o listener é adicionado/removido corretamente.
+
 
     // --- Playlist Saving/Loading ---
     const handleSavePlaylist = async () => {
@@ -2531,11 +2603,62 @@ const App = () => {
 
     const isTickerEnabled = tickerModules.some(m => m.enabled);
 
+    // --- NEW: Radio Program Handlers ---
+    const handleSaveRadioProgram = async (program: RadioProgram) => {
+        await db.saveRadioProgram(program);
+        setRadioPrograms(prev => {
+            const existingIndex = prev.findIndex(p => p.id === program.id);
+            if (existingIndex > -1) {
+                const newPrograms = [...prev];
+                newPrograms[existingIndex] = program;
+                return newPrograms;
+            }
+            return [...prev, program];
+        });
+    };
+
+    const handleDeleteRadioProgram = async (id: string) => {
+        setConfirmation({
+            title: "Confirmar Exclusão",
+            message: "Tem certeza que deseja excluir este programa da grade?",
+            onConfirm: async () => {
+                await db.deleteRadioProgram(id);
+                setRadioPrograms(prev => prev.filter(p => p.id !== id));
+                setConfirmation(null);
+            },
+            confirmButtonClass: 'btn-confirm-delete',
+            onCancel: () => setConfirmation(null)
+        });
+    };
+
+    // --- NEW: Effect to check current program ---
+    useEffect(() => {
+        const checkCurrentProgram = () => {
+            const now = new Date();
+            const currentDay = now.getDay();
+            const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+            const activeProgram = radioPrograms.find(program => {
+                const isToday = program.days.includes(currentDay);
+                if (!isToday) return false;
+
+                return program.startTime <= currentTime && program.endTime > currentTime;
+            });
+
+            setCurrentProgramName(activeProgram ? `NO AR: ${activeProgram.name}` : null);
+        };
+
+        checkCurrentProgram();
+        const intervalId = setInterval(checkCurrentProgram, 30000);
+
+        return () => clearInterval(intervalId);
+    }, [radioPrograms]);
+
     return (
         <div className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
             <audio ref={audioRefA} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
             <audio ref={audioRefB} onTimeUpdate={updateProgress} onEnded={handleTrackEnd} onLoadedMetadata={handleMetadata}></audio>
-            <audio ref={vozBrasilAudioRef} onError={handleVozBrasilError} crossOrigin="anonymous"></audio>
+            <audio ref={vozBrasilAudioRef} crossOrigin="anonymous"></audio>
             {cartPads.map((pad, index) => (
                 <audio 
                     key={pad.num} 
@@ -2566,7 +2689,11 @@ const App = () => {
                 onOpenTickerOptions={() => setIsTickerOptionsModalOpen(true)}
                 onOpenRepetitionRules={() => setIsRepetitionRulesModalOpen(true)}
                 onOpenReports={() => setIsReportsModalOpen(true)}
+                onOpenCoPilot={() => setCoPilotModalConfig({ mode: 'CONTENT_ASSISTANT', prompt: '', targetItemName: 'Pesquisa Geral', insertIndex: 0 })}
+                onOpenRadioProgram={() => setIsRadioProgramModalOpen(true)}
+                onOpenAILogs={() => setIsAILogsModalOpen(true)}
                 upcomingEventInfo={upcomingEventInfo}
+                currentProgramName={currentProgramName}
                 activeTheme={activeTheme}
                 onThemeChange={setActiveTheme}
                 isApiKeyMissing={isApiKeyMissing}
@@ -2680,7 +2807,7 @@ const App = () => {
             {confirmation && <ConfirmationModal isOpen={!!confirmation} {...confirmation} onCancel={() => setConfirmation(null)} />}
             {isVignetteModalOpen && <InsertVignettesModal isOpen={isVignetteModalOpen} onClose={() => setIsVignetteModalOpen(false)} onInsert={handleInsertVignettes} libraryTree={libraryTree} />}
             {isSchedulerModalOpen && <SchedulerModal isOpen={isSchedulerModalOpen} onClose={() => setIsSchedulerModalOpen(false)} events={schedulerEvents} onSaveEvent={handleSaveSchedulerEvent} onDeleteEvent={handleDeleteSchedulerEvent} libraryTree={libraryTree} />}
-            {isOptionsModalOpen && <OptionsModal isOpen={isOptionsModalOpen} onClose={() => setIsOptionsModalOpen(false)} duckingVolume={duckingVolume} onDuckingVolumeChange={setDuckingVolume} openWeatherApiKey={openWeatherApiKey} onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey} exchangeRateApiKey={exchangeRateApiKey} onExchangeRateApiKeyUpdate={setExchangeRateApiKey} rssFeedUrl={rssFeedUrl} onRssFeedUrlUpdate={setRssFeedUrl} setConfirmation={setConfirmation} />}
+            {isOptionsModalOpen && <OptionsModal isOpen={isOptionsModalOpen} onClose={() => setIsOptionsModalOpen(false)} duckingVolume={duckingVolume} onDuckingVolumeChange={setDuckingVolume} openWeatherApiKey={openWeatherApiKey} onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey} exchangeRateApiKey={exchangeRateApiKey} onExchangeRateApiKeyUpdate={setExchangeRateApiKey} geminiApiKey={geminiApiKey} onGeminiApiKeyUpdate={setGeminiApiKey} rssFeedUrl={rssFeedUrl} onRssFeedUrlUpdate={setRssFeedUrl} setConfirmation={setConfirmation} />}
             {isLayoutModalOpen && <LayoutModal isOpen={isLayoutModalOpen} onClose={() => setIsLayoutModalOpen(false)} currentLayout={layoutMode} onSelectLayout={setLayoutMode} />}
             {isFadeOptionsModalOpen && <FadeOptionsModal isOpen={isFadeOptionsModalOpen} onClose={() => setIsFadeOptionsModalOpen(false)} settings={fadeSettings} onSettingsChange={setFadeSettings} />}
             {isTransmissaoModalOpen && <TransmissaoModal isOpen={isTransmissaoModalOpen} onClose={() => setIsTransmissaoModalOpen(false)} encoders={encoders} setEncoders={setEncoders} analyserNode={masterAnalyserNodeRef.current} setConfirmation={setConfirmation} isBroadcasting={isBroadcasting} onToggleBroadcast={handleToggleBroadcast} />}
@@ -2714,8 +2841,13 @@ const App = () => {
             {isTickerOptionsModalOpen && <TickerOptionsModal isOpen={isTickerOptionsModalOpen} onClose={() => setIsTickerOptionsModalOpen(false)} modules={tickerModules} onModulesChange={setTickerModules} />}
             {isRepetitionRulesModalOpen && <RepetitionRulesModal isOpen={isRepetitionRulesModalOpen} onClose={() => setIsRepetitionRulesModalOpen(false)} rules={repetitionRules} onSave={setRepetitionRules} />}
             {isReportsModalOpen && <ReportsModal isOpen={isReportsModalOpen} onClose={() => setIsReportsModalOpen(false)} />}
+            {coPilotModalConfig && <CoPilotModal isOpen={!!coPilotModalConfig} onClose={() => setCoPilotModalConfig(null)} config={coPilotModalConfig} geminiApiKey={geminiApiKey} />}
+            {isRadioProgramModalOpen && <RadioProgramModal isOpen={isRadioProgramModalOpen} onClose={() => setIsRadioProgramModalOpen(false)} programs={radioPrograms} onSaveProgram={handleSaveRadioProgram} onDeleteProgram={handleDeleteRadioProgram} />}
+            {isAILogsModalOpen && <AILogsModal isOpen={isAILogsModalOpen} onClose={() => setIsAILogsModalOpen(false)} />}
         </div>
     );
 }
 
-export default App;
+// FIX: Export 'App' as a named export instead of a default export.
+// The 'App' component is already exported on line 178. This export is redundant and causes a redeclaration error.
+// export { App };

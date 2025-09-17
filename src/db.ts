@@ -1,10 +1,10 @@
 // src/db.ts
 import { IDBPDatabase, openDB } from 'idb';
-import { PlaybackLogEntry } from './types';
+import { PlaybackLogEntry, AILogEntry, RadioProgram } from './types';
 
 const DB_NAME = 'roadic-db';
-const DB_VERSION = 3; // Incremented version for new store
-const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles', 'playback_log'];
+const DB_VERSION = 4; // Incremented version for new store
+const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles', 'playback_log', 'radio_programs', 'ai_logs'];
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -33,6 +33,15 @@ export const initDB = async () => {
                     const logStore = db.createObjectStore('playback_log', { keyPath: 'id' });
                     logStore.createIndex('timestamp', 'timestamp');
                 }
+            }
+            if (oldVersion < 4) {
+                 if (!db.objectStoreNames.contains('radio_programs')) {
+                    db.createObjectStore('radio_programs', { keyPath: 'id' });
+                 }
+                 if (!db.objectStoreNames.contains('ai_logs')) {
+                    const logStore = db.createObjectStore('ai_logs', { keyPath: 'id' });
+                    logStore.createIndex('timestamp', 'timestamp');
+                 }
             }
             // REMOVED: The generic forEach loop was causing issues by attempting to re-create
             // stores without proper configuration (like keyPath), leading to silent failures.
@@ -125,4 +134,39 @@ export async function getLogsInRange(startDate: Date, endDate: Date): Promise<Pl
         console.error("Failed to get logs in range:", error);
         return [];
     }
+}
+
+
+// --- AI LOG FUNCTIONS ---
+export async function addAILogEntry(entry: Omit<AILogEntry, 'id' | 'timestamp'>): Promise<void> {
+    const db = await initDB();
+    const timestamp = Date.now();
+    const fullEntry: AILogEntry = {
+        ...entry,
+        timestamp,
+        id: `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
+    };
+    await db.add('ai_logs', fullEntry);
+}
+
+export async function getAllAILogs(): Promise<AILogEntry[]> {
+    const db = await initDB();
+    const allLogs = await db.getAllFromIndex('ai_logs', 'timestamp');
+    return allLogs.reverse(); // Most recent first
+}
+
+// --- RADIO PROGRAM FUNCTIONS ---
+export async function saveRadioProgram(program: RadioProgram): Promise<void> {
+    const db = await initDB();
+    await db.put('radio_programs', program);
+}
+
+export async function getAllRadioPrograms(): Promise<RadioProgram[]> {
+    const db = await initDB();
+    return await db.getAll('radio_programs');
+}
+
+export async function deleteRadioProgram(id: string): Promise<void> {
+    const db = await initDB();
+    await db.delete('radio_programs', id);
 }

@@ -10,6 +10,8 @@ export const OptionsModal = ({
     onOpenWeatherApiKeyUpdate,
     exchangeRateApiKey,
     onExchangeRateApiKeyUpdate,
+    geminiApiKey,
+    onGeminiApiKeyUpdate,
     rssFeedUrl,
     onRssFeedUrlUpdate,
     setConfirmation
@@ -22,25 +24,30 @@ export const OptionsModal = ({
     onOpenWeatherApiKeyUpdate: (key: string) => void,
     exchangeRateApiKey: string,
     onExchangeRateApiKeyUpdate: (key: string) => void,
+    geminiApiKey: string,
+    onGeminiApiKeyUpdate: (key: string) => void,
     rssFeedUrl: string,
     onRssFeedUrlUpdate: (url: string) => void,
     setConfirmation: (conf: any) => void
 }) => {
     const [localWeatherApiKey, setLocalWeatherApiKey] = useState(openWeatherApiKey);
     const [localExchangeRateApiKey, setLocalExchangeRateApiKey] = useState(exchangeRateApiKey);
+    const [localGeminiApiKey, setLocalGeminiApiKey] = useState(geminiApiKey);
     const [localRssUrl, setLocalRssUrl] = useState(rssFeedUrl);
 
     useEffect(() => {
         setLocalWeatherApiKey(openWeatherApiKey);
         setLocalExchangeRateApiKey(exchangeRateApiKey);
+        setLocalGeminiApiKey(geminiApiKey);
         setLocalRssUrl(rssFeedUrl);
-    }, [openWeatherApiKey, exchangeRateApiKey, rssFeedUrl, isOpen]);
+    }, [openWeatherApiKey, exchangeRateApiKey, geminiApiKey, rssFeedUrl, isOpen]);
 
     if (!isOpen) return null;
 
     const handleSave = () => {
         onOpenWeatherApiKeyUpdate(localWeatherApiKey);
         onExchangeRateApiKeyUpdate(localExchangeRateApiKey);
+        onGeminiApiKeyUpdate(localGeminiApiKey);
         onRssFeedUrlUpdate(localRssUrl);
         setConfirmation({
             title: "Opções Salvas",
@@ -74,6 +81,26 @@ export const OptionsModal = ({
                             value={duckingVolume}
                             onChange={(e) => onDuckingVolumeChange(Number(e.target.value))}
                         />
+                    </div>
+
+                    <div className="options-section">
+                        <h4>Inteligência Artificial</h4>
+                        <div className="form-group">
+                            <label htmlFor="geminiApiKeyInput">Chave de API (Google Gemini)</label>
+                             <input
+                                id="geminiApiKeyInput"
+                                type="password"
+                                value={localGeminiApiKey}
+                                onChange={(e) => setLocalGeminiApiKey(e.target.value)}
+                                placeholder="Cole sua chave de API do Gemini aqui"
+                            />
+                            <p className="form-hint">
+                                Necessário para o Co-piloto IA. Obtenha uma chave em{' '}
+                                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">
+                                    Google AI Studio
+                                </a>.
+                            </p>
+                        </div>
                     </div>
 
                     <div className="options-section">

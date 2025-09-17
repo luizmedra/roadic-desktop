@@ -22,8 +22,13 @@ export const CARTWALL_COLORS = [
   '#31546f', '#6f3144', '#316f5e', '#6f5031'
 ];
 
-export const VOZ_DO_BRASIL_STREAM_URL =
-  'https://agenciabrasil.ebc.com.br/radioagencia-nacional/transmissoes/aovivo/voz_brasil.mp3';
+// FIX: Changed to an array of URLs to provide fallbacks for the Voz do Brasil stream.
+export const VOZ_DO_BRASIL_STREAM_URLS = [
+    // Tenta o stream direto HTTP primeiro, que é mais estável e menos propenso a falhas de CORS/redirect em ambiente local.
+    'http://st2.ebc.com.br:8000/radionacionalbr.mp3',
+    // Fallback para o link oficial com redirector HTTPS, caso o primeiro falhe.
+    'https://agenciabrasil.ebc.com.br/radioagencia-nacional/transmissoes/aovivo/voz_brasil.mp3',
+];
 export const VOZ_DO_BRASIL_DURATION_SECONDS = 3600;
 
 export const DEFAULT_FADE_IN = 1.5;

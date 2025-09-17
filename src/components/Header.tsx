@@ -38,7 +38,11 @@ export const Header = ({
     onOpenTickerOptions,
     onOpenRepetitionRules,
     onOpenReports,
+    onOpenCoPilot,
+    onOpenRadioProgram,
+    onOpenAILogs,
     upcomingEventInfo,
+    currentProgramName,
     activeTheme,
     onThemeChange,
     isApiKeyMissing,
@@ -62,7 +66,11 @@ export const Header = ({
     onOpenTickerOptions: () => void;
     onOpenRepetitionRules: () => void;
     onOpenReports: () => void;
+    onOpenCoPilot: () => void;
+    onOpenRadioProgram: () => void;
+    onOpenAILogs: () => void;
     upcomingEventInfo: { event: SchedulerEvent; nextRunTime: Date } | null;
+    currentProgramName: string | null;
     activeTheme: string;
     onThemeChange: (themeId: string) => void;
     isApiKeyMissing: boolean;
@@ -109,6 +117,9 @@ export const Header = ({
                      <div className="nav-item-dropdown">
                         <div className="nav-item"><Icon name="apps"/> Utilitários</div>
                         <div className="dropdown-content">
+                            <div className="dropdown-item" onClick={onOpenCoPilot}><Icon name="support_agent"/> Co-piloto IA (Conteúdo)</div>
+                            <div className="dropdown-item" onClick={onOpenRadioProgram}><Icon name="event_note"/> Programação da Rádio</div>
+                            <div className="dropdown-item" onClick={onOpenAILogs}><Icon name="history"/> Histórico da IA</div>
                             <div className="dropdown-item" onClick={onOpenTeaser}>Adicionar Teaser</div>
                             <div className="dropdown-item" onClick={onOpenStreamModal}>Adicionar Stream Ao Vivo</div>
                             <div className="dropdown-item" onClick={onOpenTickerOptions}>Gerador de Caracteres</div>
@@ -146,6 +157,12 @@ export const Header = ({
                     </div>
                 </nav>
                 <div className="header-info">
+                    {currentProgramName && (
+                        <div className="current-program-display">
+                            <Icon name="podcasts" />
+                            <span>{currentProgramName}</span>
+                        </div>
+                    )}
                     <button 
                         onClick={refreshLocation} 
                         className="location-refresh-btn" 
@@ -154,8 +171,10 @@ export const Header = ({
                     >
                         <Icon name="refresh"/>
                     </button>
-                    <span className="location-info">{location} {weather}</span>
-                    <span className="date-time-info">{formattedDate} {formattedTime}</span>
+                    <div className="location-time-block">
+                        <span className="location-info">{location} {weather}</span>
+                        <span className="date-time-info">{formattedDate} {formattedTime}</span>
+                    </div>
                 </div>
             </div>
         </header>

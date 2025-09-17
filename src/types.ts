@@ -35,6 +35,15 @@ export interface PlaybackLogEntry {
     duration: number;
 }
 
+// --- NOVO: LOG PARA IA ---
+export interface AILogEntry {
+    id: string; // timestamp + random
+    timestamp: number;
+    songName: string; // Nome da música alvo, se houver
+    prompt: string;
+    generatedText: string;
+}
+
 
 // ... (o resto do seu arquivo types.ts continua exatamente igual abaixo)
 // --- APP UI TYPES ---
@@ -65,6 +74,8 @@ export interface PlaylistItem {
     // For Live Streams
     isStream?: boolean;
     sourceFolderPath?: string;
+    // For AI generated voice tracks (REMOVED)
+    script?: string;
 }
 
 // --- CARTWALL TYPES ---
@@ -131,6 +142,17 @@ export interface OtherEvents extends BaseSchedulerEvent {
 }
 
 export type SchedulerEvent = MusicaAleatoriaEvent | TocarAudioSelecionadoEvent | CarregarPlaylistEvent | BlocoComercialEvent | TocarTeaserSalvoEvent | OtherEvents;
+
+// --- NOVO: TIPOS PARA PROGRAMAÇÃO DA RÁDIO ---
+export interface RadioProgram {
+    id: string;
+    name: string;
+    days: number[];
+    startTime: string; // HH:MM
+    endTime: string;   // HH:MM
+    announcer: string;
+}
+
 
 // --- ENCODER TYPES ---
 export type ServerType = 'shoutcast1' | 'shoutcast2' | 'icecast2';
@@ -226,4 +248,12 @@ export interface RepetitionRules {
     repeatAlbumEnabled: boolean;
     repeatAlbumMinutes: number;
     compareAlbumsSameArtistOnly: boolean;
+}
+
+// --- AI COPILOT MODAL ---
+export interface CoPilotModalConfig {
+    mode: 'ANNOUNCEMENT' | 'CONTENT_ASSISTANT';
+    prompt: string;
+    targetItemName?: string;
+    insertIndex: number;
 }
