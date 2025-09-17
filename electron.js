@@ -1,5 +1,6 @@
-import { app, BrowserWindow, dialog, Menu } from 'electron';
+import { app, BrowserWindow, dialog, Menu, ipcMain } from 'electron';
 import path from 'path';
+import fs from 'fs/promises';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import net from 'net';
@@ -8,6 +9,51 @@ import net from 'net';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Constants
+const AUDIO_EXTENSIONS = new Set([
+  '.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.opus', '.aif', '.aiff'
+]);
+
+
+// File System Access Logic (Moved to Main Process)
+async function listDirectory(dirPath) {
+    const dirents = await fs.readdir(dirPath, { withFileTypes: true });
+    const files = await Promise.all(dirents.map(async (dirent) => {
+        const res = path.resolve(dirPath, dirent.name);
+        if (dirent.isDirectory()) {
+            return { name: dirent.name, type: 'folder', path: res, children: await listDirectory(res) };
+        }
+        if (AUDIO_EXTENSIONS.has(path.extname(dirent.name).toLowerCase())) {
+            return { name: dirent.name, type: 'file', path: res };
+        }
+        return null;
+    }));
+    // Filter out null values and sort alphabetically
+    return files
+      .filter(Boolean)
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true }));
+}
+
+ipcMain.handle('select-directory', async () => {
+    const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+    if (result.canceled || result.filePaths.length === 0) {
+        return null;
+    }
+    return result.filePaths[0];
+});
+
+ipcMain.handle('list-directory-contents', async (event, dirPath) => {
+    try {
+        const name = path.basename(dirPath);
+        const children = await listDirectory(dirPath);
+        return { name, type: 'folder', path: dirPath, children };
+    } catch (error) {
+        console.error(`Error reading directory ${dirPath}:`, error);
+        return { name: path.basename(dirPath), type: 'folder', path: dirPath, children: [], error: error.message };
+    }
+});
+
+// Proxy Server
 function startProxyServer() {
   const wss = new WebSocketServer({ port: 8080 });
 
@@ -176,7 +222,8 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       // Habilita o AudioWorklet em ambientes inseguros (localhost) para desenvolvimento
-      webSecurity: false 
+      webSecurity: false,
+      preload: path.join(__dirname, 'preload.js') // Add preload script
     },
     icon: path.join(__dirname, 'build/icon.ico')
   });

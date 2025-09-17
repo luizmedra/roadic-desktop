@@ -8,6 +8,8 @@ export interface FileNode {
     children?: FileNode[];
     file?: File;
     isOffline?: boolean;
+    // FIX: Add optional duration property to store audio duration.
+    duration?: number;
 }
 
 // --- NOVA ESTRUTURA PARA A BIBLIOTECA DE MÚSICAS ---

@@ -3,8 +3,8 @@ import { IDBPDatabase, openDB } from 'idb';
 import { PlaybackLogEntry, AILogEntry, RadioProgram, CommercialContract } from './types';
 
 const DB_NAME = 'roadic-db';
-const DB_VERSION = 5; // Incremented version for new store
-const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'categorizedHandles', 'playback_log', 'radio_programs', 'ai_logs', 'commercial_contracts'];
+const DB_VERSION = 6; // Incremented version for new store
+const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'playback_log', 'radio_programs', 'ai_logs', 'commercial_contracts'];
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -24,6 +24,8 @@ export const initDB = async () => {
                 if (db.objectStoreNames.contains('fileSystemHandles')) {
                     db.deleteObjectStore('fileSystemHandles');
                 }
+                 // This store is now obsolete with the path-based approach, but we leave the logic
+                 // for users upgrading from this specific version.
                 if (!db.objectStoreNames.contains('categorizedHandles')) {
                     db.createObjectStore('categorizedHandles');
                 }
@@ -49,9 +51,13 @@ export const initDB = async () => {
                     contractStore.createIndex('clientName', 'clientName');
                  }
             }
-            // REMOVED: The generic forEach loop was causing issues by attempting to re-create
-            // stores without proper configuration (like keyPath), leading to silent failures.
-            // The versioned upgrade blocks above are the correct way to handle schema changes.
+            if (oldVersion < 6) {
+                // The 'categorizedHandles' store is no longer needed as we now store paths directly
+                // in the 'settings' store. This migration cleans up the old store if it exists.
+                if (db.objectStoreNames.contains('categorizedHandles')) {
+                    db.deleteObjectStore('categorizedHandles');
+                }
+            }
         },
     });
     return dbPromise;

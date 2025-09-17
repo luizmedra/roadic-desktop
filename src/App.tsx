@@ -1778,7 +1778,15 @@ export const App = () => {
                     
                     for (const handle of handles) {
                         try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
+                            let permission = await handle.queryPermission({ mode: 'read' });
+                            if (permission === 'prompt') {
+                                try {
+                                    permission = await handle.requestPermission({ mode: 'read' });
+                                } catch (e) {
+                                    console.warn(`Permission request for ${handle.name} denied.`, e);
+                                    permission = 'denied';
+                                }
+                            }
                             const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
                             if (!musicSubcategories[subcategory]) {
                                 musicSubcategories[subcategory] = [];
@@ -1814,7 +1822,15 @@ export const App = () => {
                     const categoryNodes: FileNode[] = [];
                     for (const handle of handles) {
                         try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
+                            let permission = await handle.queryPermission({ mode: 'read' });
+                            if (permission === 'prompt') {
+                                try {
+                                    permission = await handle.requestPermission({ mode: 'read' });
+                                } catch(e) {
+                                    console.warn(`Permission request for ${handle.name} denied.`, e);
+                                    permission = 'denied';
+                                }
+                            }
                             if (permission === 'granted') {
                                 const { rootNode, filesMap } = await buildTreeFromHandle(handle);
                                 categoryNodes.push(rootNode);
@@ -1953,39 +1969,6 @@ export const App = () => {
         }
          setIsHydrated(false);
     };
-
-    const handleRequestPermission = useCallback(async (node: FileNode) => {
-        const pathParts = normPath(node.path).split('/').filter(Boolean);
-        if (pathParts.length === 0) return;
-        const rootFolderName = pathParts[0];
-
-        let rootHandle: FileSystemDirectoryHandle | undefined;
-
-        for (const [, handles] of categorizedHandles.entries()) {
-            const found = handles.find(h => normPath(h.name) === rootFolderName);
-            if (found) {
-                rootHandle = found;
-                break;
-            }
-        }
-
-        if (!rootHandle) {
-            console.error("Could not find handle for path:", node.path);
-            setConfirmation({ title: "Erro", message: "Não foi possível encontrar a pasta raiz para solicitar permissão.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            return;
-        }
-
-        try {
-            const options = { mode: 'read' as const };
-            if ((await rootHandle.requestPermission(options)) === 'granted') {
-                setIsHydrated(false);
-            } else {
-                setConfirmation({ title: "Permissão Negada", message: "O acesso à pasta foi negado. A pasta continuará indisponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            }
-        } catch (err) {
-            console.error("Error requesting permission:", err);
-        }
-    }, [categorizedHandles]);
 
     const handleContextMenu = (e: React.MouseEvent, target: any) => {
         e.preventDefault();
@@ -2816,7 +2799,6 @@ export const App = () => {
                     onOpenCategorySelector={() => setIsCategorySelectionOpen(true)}
                     isLibraryConnected={categorizedHandles.size > 0}
                     onContextMenu={handleContextMenu}
-                    onRequestPermission={handleRequestPermission}
                 />
                 
                 <div className="center-panel">
