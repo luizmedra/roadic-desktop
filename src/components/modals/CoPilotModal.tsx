@@ -116,7 +116,13 @@ export const CoPilotModal = ({
         } catch (err) {
             console.error("Gemini API Error:", err);
             const errorMessage = err instanceof Error ? err.message : 'Ocorreu um erro desconhecido.';
-            setError(`Falha ao gerar conteúdo: ${errorMessage}`);
+            
+            // Check for specific overload error and show a user-friendly message
+            if (errorMessage.includes('503') || errorMessage.toLowerCase().includes('model is overloaded')) {
+                setError('O modelo de IA está sobrecarregado no momento. Por favor, tente novamente em alguns instantes.');
+            } else {
+                setError(`Falha ao gerar conteúdo: ${errorMessage}`);
+            }
         } finally {
             setIsLoading(false);
         }
@@ -136,7 +142,7 @@ export const CoPilotModal = ({
                 top: `${position.y}px`,
                 left: `${position.x}px`,
                 zIndex: 1001,
-                width: '500px',
+                width: '640px',
                 maxWidth: '90vw'
             }}
         >

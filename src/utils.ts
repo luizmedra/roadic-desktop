@@ -54,14 +54,20 @@ export const buildPath = (parent: string, child: string) =>
   `${parent.replace(/\/+$/,'')}/${child.replace(/^\/+/, '')}`;
 
 export const getTitleFromFileName = (name: string): string => {
-    const SEP = '___SEPARATOR___';
-    return name
-      .replace(/\.[^/.]+$/, '')    // remove a extensão
-      .replace(/\s+-\s+/g, SEP) // protege o separador " - "
-      .replace(/[_\-]+/g, ' ')   // substitui outros hifens e underlines
-      .replace(SEP, ' - ')       // restaura o separador
-      .replace(/\s+/g, ' ')       // remove espaços múltiplos
-      .trim();
+    const nameWithoutExt = name.replace(/\.[^/.]+$/, ''); // remove extension
+    // This regex specifically looks for " - " which is a common artist/title separator.
+    const parts = nameWithoutExt.split(/\s+-\s+/);
+    
+    // If we found a separator, we assume "Artist - Title" format.
+    // We clean up each part individually to handle other stray characters.
+    if (parts.length > 1) {
+        return parts.map(part => 
+            part.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim()
+        ).join(' - ');
+    }
+    
+    // If no separator, just clean up the whole filename.
+    return nameWithoutExt.replace(/[_\-]+/g, ' ').replace(/\s+/g, ' ').trim();
 };
 
 export const formatDuration = (seconds: number): string => {

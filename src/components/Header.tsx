@@ -156,13 +156,13 @@ export const Header = ({
                         </div>
                     </div>
                 </nav>
+                {currentProgramName && (
+                    <div className="current-program-display" style={{ marginLeft: '20px' }}>
+                        <Icon name="podcasts" />
+                        <span>{currentProgramName}</span>
+                    </div>
+                )}
                 <div className="header-info">
-                    {currentProgramName && (
-                        <div className="current-program-display">
-                            <Icon name="podcasts" />
-                            <span>{currentProgramName}</span>
-                        </div>
-                    )}
                     <button 
                         onClick={refreshLocation} 
                         className="location-refresh-btn" 

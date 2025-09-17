@@ -1942,7 +1942,7 @@ export const App = () => {
             const item = target as PlaylistItem;
             setCoPilotModalConfig({
                 mode: 'CONTENT_ASSISTANT',
-                prompt: `Crie um texto curto para rádio com curiosidades sobre a música "${getTitleFromFileName(item.name)}" do artista "${item.artist || 'desconhecido'}". O texto deve ser puramente informativo, para o locutor ler.`,
+                prompt: `Crie um texto curto para rádio com curiosidades sobre a música "${getTitleFromFileName(item.name)}". O texto deve ser puramente informativo, para o locutor ler.`,
                 targetItemName: item.name,
                 insertIndex: 0, // Not used anymore
             });
