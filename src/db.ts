@@ -3,221 +3,162 @@ import { IDBPDatabase, openDB } from 'idb';
 import { PlaybackLogEntry, AILogEntry, RadioProgram, CommercialContract } from './types';
 
 const DB_NAME = 'roadic-db';
-const DB_VERSION = 6; // Incremented version for new store
-const STORE_NAMES = ['library', 'playlist', 'cartwall', 'scheduler', 'settings', 'playback_log', 'radio_programs', 'ai_logs', 'commercial_contracts'];
+const DB_VERSION = 11;
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
-export const initDB = async () => {
+export const initDB = (): Promise<IDBPDatabase> => {
     if (dbPromise) return dbPromise;
     dbPromise = openDB(DB_NAME, DB_VERSION, {
         upgrade(db, oldVersion) {
-            // Create stores based on version increments for proper schema management
-            if (oldVersion < 1) {
-                if (!db.objectStoreNames.contains('library')) db.createObjectStore('library');
-                if (!db.objectStoreNames.contains('playlist')) db.createObjectStore('playlist');
-                if (!db.objectStoreNames.contains('cartwall')) db.createObjectStore('cartwall');
-                if (!db.objectStoreNames.contains('scheduler')) db.createObjectStore('scheduler');
-                if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
-            }
-             if (oldVersion < 2) {
-                if (db.objectStoreNames.contains('fileSystemHandles')) {
-                    db.deleteObjectStore('fileSystemHandles');
+            console.log(`Upgrading database from version ${oldVersion} to ${DB_VERSION}`);
+            // The upgrade logic handles the creation of stores if they don't exist.
+            const storesToCreate: { name: string, options?: IDBObjectStoreParameters, indexes?: { name: string, keyPath: string }[] }[] = [
+                { name: 'library' },
+                { name: 'playlist' },
+                { name: 'cartwall' },
+                { name: 'scheduler' },
+                { name: 'settings' },
+                { name: 'categorizedHandles' },
+                { name: 'playback_log', options: { keyPath: 'id' }, indexes: [{ name: 'timestamp', keyPath: 'timestamp' }] },
+                { name: 'radio_programs', options: { keyPath: 'id' } },
+                { name: 'ai_logs', options: { keyPath: 'id' }, indexes: [{ name: 'timestamp', keyPath: 'timestamp' }] },
+                { name: 'commercial_contracts', options: { keyPath: 'id' }, indexes: [{ name: 'clientName', keyPath: 'clientName' }] },
+            ];
+
+            storesToCreate.forEach(storeInfo => {
+                if (!db.objectStoreNames.contains(storeInfo.name)) {
+                    const store = db.createObjectStore(storeInfo.name, storeInfo.options);
+                    if (storeInfo.indexes) {
+                        storeInfo.indexes.forEach(index => {
+                            store.createIndex(index.name, index.keyPath);
+                        });
+                    }
                 }
-                 // This store is now obsolete with the path-based approach, but we leave the logic
-                 // for users upgrading from this specific version.
-                if (!db.objectStoreNames.contains('categorizedHandles')) {
-                    db.createObjectStore('categorizedHandles');
-                }
-            }
-             if (oldVersion < 3) {
-                if (!db.objectStoreNames.contains('playback_log')) {
-                    const logStore = db.createObjectStore('playback_log', { keyPath: 'id' });
-                    logStore.createIndex('timestamp', 'timestamp');
-                }
-            }
-            if (oldVersion < 4) {
-                 if (!db.objectStoreNames.contains('radio_programs')) {
-                    db.createObjectStore('radio_programs', { keyPath: 'id' });
-                 }
-                 if (!db.objectStoreNames.contains('ai_logs')) {
-                    const logStore = db.createObjectStore('ai_logs', { keyPath: 'id' });
-                    logStore.createIndex('timestamp', 'timestamp');
-                 }
-            }
-             if (oldVersion < 5) {
-                 if (!db.objectStoreNames.contains('commercial_contracts')) {
-                    const contractStore = db.createObjectStore('commercial_contracts', { keyPath: 'id' });
-                    contractStore.createIndex('clientName', 'clientName');
-                 }
-            }
-            if (oldVersion < 6) {
-                // The 'categorizedHandles' store is no longer needed as we now store paths directly
-                // in the 'settings' store. This migration cleans up the old store if it exists.
-                if (db.objectStoreNames.contains('categorizedHandles')) {
-                    db.deleteObjectStore('categorizedHandles');
-                }
+            });
+
+            // Specific migration logic for older versions if necessary
+            if (oldVersion < 2 && db.objectStoreNames.contains('fileSystemHandles')) {
+                db.deleteObjectStore('fileSystemHandles');
             }
         },
     });
     return dbPromise;
 };
 
-export async function setVal<T>(storeName: string, key: string, val: T): Promise<void> {
+// Generic wrapper for database operations to ensure robust error handling
+async function dbOperation<T>(
+    operation: (db: IDBPDatabase) => Promise<T>,
+    errorMessage: string
+): Promise<T | null> {
     try {
         const db = await initDB();
-        await db.put(storeName, val, key);
+        return await operation(db);
     } catch (error) {
-        console.error(`Failed to set value in ${storeName}:`, error);
-    }
-}
-
-export async function getVal<T>(storeName: string, key: string): Promise<T | undefined> {
-    try {
-        const db = await initDB();
-        return await db.get(storeName, key);
-    } catch (error) {
-        console.error(`Failed to get value from ${storeName}:`, error);
-        return undefined;
-    }
-}
-
-export async function deleteVal(storeName: string, key: string): Promise<void> {
-    try {
-        const db = await initDB();
-        await db.delete(storeName, key);
-    } catch (error) {
-        console.error(`Failed to delete value from ${storeName}:`, error);
-    }
-}
-
-export async function getAllVals<T>(storeName: string): Promise<T[]> {
-    try {
-        const db = await initDB();
-        return await db.getAll(storeName);
-    } catch (error) {
-        console.error(`Failed to get all values from ${storeName}:`, error);
-        return [];
-    }
-}
-
-export async function getAllKeys(storeName: string): Promise<IDBValidKey[]> {
-    try {
-        const db = await initDB();
-        return await db.getAllKeys(storeName);
-    } catch (error) {
-        console.error(`Failed to get all keys from ${storeName}:`, error);
-        return [];
+        console.error(`${errorMessage}:`, error);
+        // In a real app, you might want to notify the user here
+        return null;
     }
 }
 
 
-export async function clearStore(storeName: string): Promise<void> {
-    try {
-        const db = await initDB();
-        await db.clear(storeName);
-    } catch (error) {
-        console.error(`Failed to clear store ${storeName}:`, error);
-    }
-}
+// FIX: The 'put' operation returns the key, but the function is typed to return void.
+// Awaiting the operation and not returning a value fixes the type mismatch.
+export const setVal = <T>(storeName: string, key: string, val: T): Promise<void | null> => 
+    dbOperation(async db => { await db.put(storeName, val, key); }, `Failed to set value in ${storeName}`);
+
+export const getVal = <T>(storeName: string, key: string): Promise<T | undefined | null> =>
+    dbOperation(async db => await db.get(storeName, key) as T | undefined, `Failed to get value from ${storeName}`);
+
+export const deleteVal = (storeName: string, key: string): Promise<void | null> =>
+    dbOperation(db => db.delete(storeName, key), `Failed to delete value from ${storeName}`);
+
+export const getAllVals = <T>(storeName: string): Promise<T[] | null> =>
+    dbOperation(db => db.getAll(storeName), `Failed to get all values from ${storeName}`);
+
+export const getAllKeys = (storeName: string): Promise<IDBValidKey[] | null> =>
+    dbOperation(db => db.getAllKeys(storeName), `Failed to get all keys from ${storeName}`);
+
+export const clearStore = (storeName: string): Promise<void | null> =>
+    dbOperation(db => db.clear(storeName), `Failed to clear store ${storeName}`);
+
 
 // --- LOGGING FUNCTIONS ---
-export async function addLogEntry(entry: Omit<PlaybackLogEntry, 'id' | 'timestamp'>): Promise<string> {
-    const db = await initDB();
+export async function addLogEntry(entry: Omit<PlaybackLogEntry, 'id' | 'timestamp'>): Promise<string | null> {
     const timestamp = Date.now();
     const id = `${timestamp}-${Math.random().toString(36).substr(2, 9)}`;
-    const fullEntry: PlaybackLogEntry = {
-        ...entry,
-        timestamp,
-        id,
-    };
-    await db.add('playback_log', fullEntry);
-    return id;
+    const fullEntry: PlaybackLogEntry = { ...entry, timestamp, id };
+    const result = await dbOperation(db => db.add('playback_log', fullEntry), 'Failed to add playback log entry');
+    return result ? id : null;
 }
 
 
-export async function getLogsInRange(startDate: Date, endDate: Date): Promise<PlaybackLogEntry[]> {
-    try {
-        const db = await initDB();
+export const getLogsInRange = (startDate: Date, endDate: Date): Promise<PlaybackLogEntry[] | null> =>
+    dbOperation(db => {
         const range = IDBKeyRange.bound(startDate.getTime(), endDate.getTime());
-        return await db.getAllFromIndex('playback_log', 'timestamp', range);
-    } catch (error) {
-        console.error("Failed to get logs in range:", error);
-        return [];
-    }
-}
+        return db.getAllFromIndex('playback_log', 'timestamp', range);
+    }, 'Failed to get logs in range');
 
 
 // --- AI LOG FUNCTIONS ---
-export async function addAILogEntry(entry: Omit<AILogEntry, 'id' | 'timestamp'>): Promise<void> {
-    const db = await initDB();
-    const timestamp = Date.now();
-    const fullEntry: AILogEntry = {
-        ...entry,
-        timestamp,
-        id: `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
-    };
-    await db.add('ai_logs', fullEntry);
-}
+// FIX: The 'add' operation returns the key, but the function is typed to return void.
+// Awaiting the operation and not returning a value fixes the type mismatch.
+export const addAILogEntry = (entry: Omit<AILogEntry, 'id' | 'timestamp'>): Promise<void | null> =>
+    dbOperation(async db => {
+        const timestamp = Date.now();
+        const fullEntry: AILogEntry = {
+            ...entry,
+            timestamp,
+            id: `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
+        };
+        await db.add('ai_logs', fullEntry);
+    }, 'Failed to add AI log entry');
 
-export async function getAllAILogs(): Promise<AILogEntry[]> {
-    const db = await initDB();
-    const allLogs = await db.getAllFromIndex('ai_logs', 'timestamp');
-    return allLogs.reverse(); // Most recent first
-}
+export const getAllAILogs = async (): Promise<AILogEntry[] | null> => {
+    const logs = await dbOperation<AILogEntry[]>(db => db.getAllFromIndex('ai_logs', 'timestamp'), 'Failed to get all AI logs');
+    return logs ? logs.reverse() : []; // Most recent first
+};
 
-export async function clearAILogs(): Promise<void> {
-    const db = await initDB();
-    await db.clear('ai_logs');
-}
+export const clearAILogs = (): Promise<void | null> => 
+    dbOperation(db => db.clear('ai_logs'), 'Failed to clear AI logs');
 
-export async function deleteAILogsInRange(startDate: Date, endDate: Date): Promise<void> {
-    const db = await initDB();
-    const range = IDBKeyRange.bound(startDate.getTime(), endDate.getTime());
-    const tx = db.transaction('ai_logs', 'readwrite');
-    const index = tx.store.index('timestamp');
-    let cursor = await index.openCursor(range);
-    while (cursor) {
-        cursor.delete();
-        cursor = await cursor.continue();
-    }
-    await tx.done;
-}
+export const deleteAILogsInRange = (startDate: Date, endDate: Date): Promise<void | null> => 
+    dbOperation(async db => {
+        const range = IDBKeyRange.bound(startDate.getTime(), endDate.getTime());
+        const tx = db.transaction('ai_logs', 'readwrite');
+        const index = tx.store.index('timestamp');
+        let cursor = await index.openCursor(range);
+        while (cursor) {
+            cursor.delete();
+            cursor = await cursor.continue();
+        }
+        await tx.done;
+    }, 'Failed to delete AI logs in range');
 
 
 // --- RADIO PROGRAM FUNCTIONS ---
-export async function saveRadioProgram(program: RadioProgram): Promise<void> {
-    const db = await initDB();
-    await db.put('radio_programs', program);
-}
+// FIX: The 'put' operation returns the key, but the function is typed to return void.
+// Awaiting the operation and not returning a value fixes the type mismatch.
+export const saveRadioProgram = (program: RadioProgram): Promise<void | null> => 
+    dbOperation(async db => { await db.put('radio_programs', program); }, 'Failed to save radio program');
 
-export async function getAllRadioPrograms(): Promise<RadioProgram[]> {
-    const db = await initDB();
-    return await db.getAll('radio_programs');
-}
+export const getAllRadioPrograms = (): Promise<RadioProgram[] | null> => 
+    dbOperation(db => db.getAll('radio_programs'), 'Failed to get all radio programs');
 
-export async function deleteRadioProgram(id: string): Promise<void> {
-    const db = await initDB();
-    await db.delete('radio_programs', id);
-}
+export const deleteRadioProgram = (id: string): Promise<void | null> =>
+    dbOperation(db => db.delete('radio_programs', id), 'Failed to delete radio program');
 
 // --- COMMERCIAL CONTRACT FUNCTIONS ---
-export async function saveCommercialContract(contract: CommercialContract): Promise<void> {
-    const db = await initDB();
-    await db.put('commercial_contracts', contract);
-}
+// FIX: The 'put' operation returns the key, but the function is typed to return void.
+// Awaiting the operation and not returning a value fixes the type mismatch.
+export const saveCommercialContract = (contract: CommercialContract): Promise<void | null> =>
+    dbOperation(async db => { await db.put('commercial_contracts', contract); }, 'Failed to save commercial contract');
 
-export async function getAllCommercialContracts(): Promise<CommercialContract[]> {
-    const db = await initDB();
-    return await db.getAll('commercial_contracts');
-}
+export const getAllCommercialContracts = (): Promise<CommercialContract[] | null> =>
+    dbOperation(db => db.getAll('commercial_contracts'), 'Failed to get all commercial contracts');
 
-export async function deleteCommercialContract(id: string): Promise<void> {
-    const db = await initDB();
-    await db.delete('commercial_contracts', id);
-}
+export const deleteCommercialContract = (id: string): Promise<void | null> =>
+    dbOperation(db => db.delete('commercial_contracts', id), 'Failed to delete commercial contract');
 
-export async function getCommercialContract(id: string): Promise<CommercialContract | undefined> {
-    const db = await initDB();
-    return await db.get('commercial_contracts', id);
-}
+export const getCommercialContract = (id: string): Promise<CommercialContract | undefined | null> =>
+    dbOperation(db => db.get('commercial_contracts', id), 'Failed to get commercial contract');

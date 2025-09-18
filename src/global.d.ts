@@ -73,11 +73,6 @@ declare global {
     interface Window {
         showSaveFilePicker(options?: FilePickerOptions): Promise<FileSystemFileHandle>;
         showDirectoryPicker(options?: object): Promise<FileSystemDirectoryHandle>;
-        // Electron preload API
-        electron: {
-            selectDirectory: () => Promise<string | null>;
-            listDirectoryContents: (path: string) => Promise<any>; // Replace 'any' with a proper type if you have one for your file node structure
-        }
     }
 
     // FIX: Define lamejs as a global variable for TypeScript. This ensures it's available app-wide.

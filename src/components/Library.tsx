@@ -2,10 +2,11 @@ import React, { useState, useMemo } from 'react';
 import { FileNode, LibraryTree, MusicSubcategories } from '../types';
 import { Icon } from './Icon';
 
-const FileSystemNode = ({ node, onContextMenu, category }: { 
+const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: { 
     node: FileNode, 
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     category: string,
+    onRequestPermission: (node: FileNode) => void;
 }) => {
     const [isOpen, setIsOpen] = useState(false);
     const itemClass = `library-item ${node.isOffline ? 'offline-item' : ''}`;
@@ -29,7 +30,27 @@ const FileSystemNode = ({ node, onContextMenu, category }: {
         );
     }
     
-    // Unified folder rendering logic
+    // Unified folder rendering logic for offline/online states
+    const summaryContent = (
+        <>
+            <Icon name={node.isOffline ? "folder_off" : (isOpen ? "folder_open" : "folder")} />
+            <span>{node.name} <span className="item-count">({node.children?.length ?? 0})</span></span>
+            {node.isOffline && (
+                <button 
+                    className="btn-reconnect" 
+                    onClick={(e) => {
+                        e.stopPropagation(); // Prevent summary click
+                        e.preventDefault();
+                        onRequestPermission(node);
+                    }}
+                    title="Solicitar permissão de acesso"
+                >
+                    Reconectar <Icon name="link" />
+                </button>
+            )}
+        </>
+    );
+
     return (
         <li className={`${itemClass} folder-item`}>
             <details open={isOpen} onToggle={(e) => setIsOpen((e.currentTarget as HTMLDetailsElement).open)}>
@@ -37,16 +58,17 @@ const FileSystemNode = ({ node, onContextMenu, category }: {
                     draggable={!node.isOffline}
                     onDragStart={handleDragStart}
                     onContextMenu={(e) => onContextMenu(e, node)}
-                    title={node.isOffline ? "Acesso negado." : node.name}
+                    onClick={node.isOffline ? (e) => e.preventDefault() : undefined}
+                    style={node.isOffline ? { cursor: 'default' } : {}}
+                    title={node.isOffline ? "Acesso negado. Clique em 'Reconectar' para solicitar permissão." : node.name}
                 >
-                    <Icon name={node.isOffline ? "folder_off" : (isOpen ? "folder_open" : "folder")} />
-                    <span>{node.name} <span className="item-count">({node.children?.length ?? 0})</span></span>
+                    {summaryContent}
                 </summary>
                 
                 {!node.isOffline && (
                     <ul>
                         {node.children && node.children.length > 0
-                            ? node.children.map((childNode: FileNode) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} />)
+                            ? node.children.map((childNode: FileNode) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
                             : <li className="empty-folder">Pasta vazia</li>
                         }
                     </ul>
@@ -61,11 +83,13 @@ export const Library = ({
     onOpenCategorySelector,
     isLibraryConnected,
     onContextMenu,
+    onRequestPermission,
 }: { 
     libraryTree: LibraryTree, 
     onOpenCategorySelector: () => void,
     isLibraryConnected: boolean,
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
+    onRequestPermission: (node: FileNode) => void,
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -163,7 +187,7 @@ export const Library = ({
                                     </summary>
                                     <ul>
                                         {Array.isArray(content)
-                                            ? content.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} />)
+                                            ? content.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
                                             : Object.entries(content)
                                                 .sort(([catA], [catB]) => catA.localeCompare(catB))
                                                 .map(([subcategory, nodes]) => (
@@ -171,7 +195,7 @@ export const Library = ({
                                                     <details open>
                                                         <summary><Icon name="folder_special" /> {subcategory}</summary>
                                                         <ul>
-                                                            {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} />)}
+                                                            {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)}
                                                         </ul>
                                                     </details>
                                                 </li>

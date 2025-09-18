@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
-import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent } from './types';
-import { findNodeByPath, flattenFolder, getAudioDuration, formatDuration } from './utils';
+import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent, MusicSubcategories, FileNode } from './types';
+import { findNodeByPath, flattenFolder, getAudioDuration, formatDuration, normPath, VIGNETTE_CATEGORIES } from './utils';
 
 // --- SCHEDULER ENGINE ---
 const getAllRunsForDay = (event: SchedulerEvent, date: Date): Date[] => {
@@ -55,6 +55,19 @@ export const useScheduler = ({
     setSchedulerLastRan: React.Dispatch<React.SetStateAction<Record<string, number>>>;
 }) => {
     const [upcomingEventInfo, setUpcomingEventInfo] = useState<{ event: SchedulerEvent; nextRunTime: Date } | null>(null);
+
+    const findCategoryForPath = useCallback((path: string): string | null => {
+        const normalizedPath = normPath(path);
+        for (const [category, rootNodes] of Object.entries(libraryTree)) {
+            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
+            for (const rootNode of nodesToCheck) {
+                if (normalizedPath.startsWith(normPath(rootNode.path))) {
+                    return category;
+                }
+            }
+        }
+        return null;
+    }, [libraryTree]);
 
     const findNextUpcomingEvent = useCallback((now: Date) => {
         let closestEvent: SchedulerEvent | null = null;
@@ -132,6 +145,17 @@ export const useScheduler = ({
             const node = findNodeByPath(eventData.filePath, libraryTree);
             if (node && node.file) {
                 const duration = await getAudioDuration(node.file);
+                const category = findCategoryForPath(node.path);
+                
+                let itemType: 'music' | 'vignette' | 'commercial';
+                if (category === 'Spots Comerciais') {
+                    itemType = 'commercial';
+                } else if (category && VIGNETTE_CATEGORIES.includes(category)) {
+                    itemType = 'vignette';
+                } else {
+                    itemType = 'music';
+                }
+
                 items.push({
                     id: `evt_${e.id}_${triggerTime.getTime()}`,
                     name: `[EVENTO] ${node.name}`,
@@ -139,7 +163,7 @@ export const useScheduler = ({
                     formattedDuration: formatDuration(duration),
                     file: node.file,
                     path: node.path,
-                    type: 'vignette',
+                    type: itemType,
                     transient: true,
                     event: e,
                 });
@@ -158,7 +182,7 @@ export const useScheduler = ({
             });
         }
         return items;
-    }, [libraryTree]);
+    }, [libraryTree, findCategoryForPath]);
     
     const handleTriggerEventsBatch = useCallback(async (eventRuns: {event: SchedulerEvent, runTime: Date}[]) => {
         console.log(`[Scheduler] Triggering batch of ${eventRuns.length} events.`);

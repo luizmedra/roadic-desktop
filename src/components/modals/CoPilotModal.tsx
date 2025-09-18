@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-// FIX: The package is now imported from a direct CDN URL to resolve the build error.
-import { GoogleGenAI } from 'https://esm.run/@google/genai@latest';
+// FIX: The package is now imported as per the guidelines.
+import { GoogleGenAI } from "@google/genai";
 import { Icon } from '../Icon';
 import { CoPilotModalConfig } from '../../types';
 import * as db from '../../db';
@@ -80,16 +80,16 @@ export const CoPilotModal = ({
 
     const handleGenerate = async () => {
         if (!prompt.trim()) return;
+        if (!geminiApiKey) {
+            setError('A Chave de API do Google Gemini não foi configurada. Por favor, adicione-a em "Opções" > "Opções Gerais".');
+            return;
+        }
 
         setIsLoading(true);
         setGeneratedText('');
         setError('');
 
         try {
-            if (!geminiApiKey) {
-                throw new Error("A chave de API do Google Gemini não foi configurada. Por favor, adicione-a em 'Opções' > 'Opções Gerais'.");
-            }
-            
             const ai = new GoogleGenAI({ apiKey: geminiApiKey });
 
             const fullPrompt = `${prompt}\n\n(Instrução: Gere um texto informativo e conciso, ideal para um locutor de rádio ler ao vivo. O texto deve ser puro, sem formatação ou notas de produção.)`;

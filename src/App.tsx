@@ -139,7 +139,8 @@ const toFileURL = (filePath: string): string | null => {
 
 export const App = () => {
     const [isLoading, setIsLoading] = useState(true);
-    const [isHydrated, setIsHydrated] = useState(false);
+    // NOVO: Flag para previnir salvamento de dados caso o carregamento inicial falhe.
+    const [isLoadSuccessful, setIsLoadSuccessful] = useState(false);
     const [activeTheme, setActiveTheme] = useState('dark-theme');
     const [layoutMode, setLayoutMode] = useState<LayoutMode>('default');
     const [libraryTree, setLibraryTree] = useState<LibraryTree>({});
@@ -181,8 +182,8 @@ export const App = () => {
     const [schedulerLastRan, setSchedulerLastRan] = useState<Record<string, number>>({});
     const [encoders, setEncoders] = useState<Encoder[]>([]);
     const [openWeatherApiKey, setOpenWeatherApiKey] = useState('646c68dc178a72ff1dc7582ad7ab94cd');
-    const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
     const [geminiApiKey, setGeminiApiKey] = useState('');
+    const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
     const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ enabled: true, overlap: 6, fadeOut: 3, minDuration: 15 });
     const [dspSettings, setDspSettings] = useState<DSPSettings>(DEFAULT_DSP_SETTINGS);
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
@@ -372,9 +373,8 @@ export const App = () => {
         const micMonitorGain = context.createGain();
         micMonitorGain.gain.value = 0.0;
         micMonitorGainNodeRef.current = micMonitorGain;
-        micCompressor.connect(micMonitorGain);
-        micMonitorGain.connect(monitorMixBus); // Mic monitor is post-DSP for accuracy
-
+        micMonitorGain.connect(monitorMixBus);
+    
         // --- AUDIO SOURCES ---
         const setupSource = (audioEl: HTMLAudioElement, sourceRef: React.MutableRefObject<MediaElementAudioSourceNode | null>, gainNodeRef: React.MutableRefObject<GainNode | null>) => {
             if (!audioEl || sourceRef.current) return;
@@ -463,115 +463,143 @@ export const App = () => {
 
     // DB Persistence: Load on mount
     useEffect(() => {
-        const loadData = async () => {
-            await db.initDB();
-            const [
-                loadedPlaylist, loadedCartwall, loadedScheduler, loadedTheme, loadedVolume, 
-                loadedFade, loadedEncoders, loadedWeatherApiKey, loadedExchangeRateApiKey, loadedGeminiApiKey, loadedDuckingVol, 
-                loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
-                loadedRssUrl, loadedSchedulerLastRan, loadedHandleKeys, loadedHandlesData,
-                loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
-                loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
-            ] = await Promise.all([
-                db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
-                db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
-                db.getVal<SchedulerEvent[]>('scheduler', 'mainScheduler'),
-                db.getVal<string>('settings', 'activeTheme'),
-                db.getVal<number>('settings', 'volume'),
-                db.getVal<FadeSettings>('settings', 'fadeSettings'),
-                db.getVal<Encoder[]>('settings', 'encoders'),
-                db.getVal<string>('settings', 'openWeatherApiKey'),
-                db.getVal<string>('settings', 'exchangeRateApiKey'),
-                db.getVal<string>('settings', 'geminiApiKey'),
-                db.getVal<number>('settings', 'duckingVolume'),
-                db.getVal<boolean>('settings', 'duckingEnabled'),
-                db.getVal<boolean>('settings', 'monitoringEnabled'),
-                db.getVal<TickerModule[]>('settings', 'tickerModules'),
-                db.getVal<string>('settings', 'rssFeedUrl'),
-                db.getVal<Record<string, number>>('settings', 'schedulerLastRan'),
-                db.getAllKeys('categorizedHandles'),
-                db.getAllVals<FileSystemDirectoryHandle | FileSystemDirectoryHandle[]>('categorizedHandles'),
-                db.getVal<RepetitionRules>('settings', 'repetitionRules'),
-                db.getVal<LayoutMode>('settings', 'layoutMode'),
-                db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
-                db.getAllRadioPrograms(),
-                db.getVal<DSPSettings>('settings', 'dspSettings'),
-                db.getAllCommercialContracts(),
-            ]);
+        const runInit = async () => {
+            try {
+                await db.initDB();
 
-            if (loadedPlaylist) setPlaylist(loadedPlaylist.map(p => ({...p, file: undefined, isOffline: true })));
-            if (loadedCartwall) setCartPads(loadedCartwall.map(p => ({...p, file: null, isOffline: true })));
-            if (loadedScheduler) setSchedulerEvents(loadedScheduler);
-            if (loadedTheme) setActiveTheme(loadedTheme);
-            if (loadedLayoutMode) setLayoutMode(loadedLayoutMode);
-            if (loadedVolume !== undefined) setVolume(loadedVolume);
-            if (loadedFade) setFadeSettings(loadedFade);
-            if (loadedEncoders) setEncoders(loadedEncoders);
-            if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
-            if (loadedExchangeRateApiKey) setExchangeRateApiKey(loadedExchangeRateApiKey);
-            if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
-            if (loadedDuckingVol !== undefined) setDuckingVolume(loadedDuckingVol);
-            if (loadedDuckingEnabled !== undefined) setDuckingEnabled(loadedDuckingEnabled);
-            if (loadedMonitoringEnabled !== undefined) setMonitoringEnabled(loadedMonitoringEnabled);
-            if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
-            if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
-            if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
-            if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
-            if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
-            if (loadedDSPSettings) setDspSettings(loadedDSPSettings);
-            if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
-            
-            const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
-            if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
-                 setTickerModules(loadedTickerModules);
-            } else {
-                setTickerModules(DEFAULT_TICKER_MODULES);
-            }
-            
-            if (loadedHandlesData.length > 0) {
-                const storedHandles = new Map<string, FileSystemDirectoryHandle[]>();
-                for (let i = 0; i < loadedHandlesData.length; i++) {
-                    const key = loadedHandleKeys[i];
-                    if (typeof key === 'string') {
-                        const handlesOrHandle = loadedHandlesData[i];
-                        const handlesArray = Array.isArray(handlesOrHandle) ? handlesOrHandle : [handlesOrHandle];
-                        storedHandles.set(key, handlesArray);
+                // Tarefa 1: Carregar todas as configurações não relacionadas a arquivos.
+                try {
+                    const [
+                        loadedPlaylist, loadedCartwall, loadedScheduler, loadedTheme, loadedVolume, 
+                        loadedFade, loadedEncoders, loadedWeatherApiKey, loadedGeminiApiKey, loadedExchangeRateApiKey, loadedDuckingVol, 
+                        loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
+                        loadedRssUrl, loadedSchedulerLastRan,
+                        loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
+                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
+                    ] = await Promise.all([
+                        db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
+                        db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
+                        db.getVal<SchedulerEvent[]>('scheduler', 'mainScheduler'),
+                        db.getVal<string>('settings', 'activeTheme'),
+                        db.getVal<number>('settings', 'volume'),
+                        db.getVal<FadeSettings>('settings', 'fadeSettings'),
+                        db.getVal<Encoder[]>('settings', 'encoders'),
+                        db.getVal<string>('settings', 'openWeatherApiKey'),
+                        db.getVal<string>('settings', 'geminiApiKey'),
+                        db.getVal<string>('settings', 'exchangeRateApiKey'),
+                        db.getVal<number>('settings', 'duckingVolume'),
+                        db.getVal<boolean>('settings', 'duckingEnabled'),
+                        db.getVal<boolean>('settings', 'monitoringEnabled'),
+                        db.getVal<TickerModule[]>('settings', 'tickerModules'),
+                        db.getVal<string>('settings', 'rssFeedUrl'),
+                        db.getVal<Record<string, number>>('settings', 'schedulerLastRan'),
+                        db.getVal<RepetitionRules>('settings', 'repetitionRules'),
+                        db.getVal<LayoutMode>('settings', 'layoutMode'),
+                        db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
+                        db.getAllRadioPrograms(),
+                        db.getVal<DSPSettings>('settings', 'dspSettings'),
+                        db.getAllCommercialContracts(),
+                    ]);
+
+                    if (loadedPlaylist) setPlaylist(loadedPlaylist);
+                    if (loadedCartwall) setCartPads(loadedCartwall);
+                    if (loadedScheduler) setSchedulerEvents(loadedScheduler);
+                    if (loadedTheme) setActiveTheme(loadedTheme);
+                    if (loadedLayoutMode) setLayoutMode(loadedLayoutMode);
+                    if (loadedVolume !== undefined && loadedVolume !== null) setVolume(loadedVolume);
+                    if (loadedFade) setFadeSettings(loadedFade);
+                    if (loadedEncoders) setEncoders(loadedEncoders);
+                    if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
+                    if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
+                    if (loadedExchangeRateApiKey) setExchangeRateApiKey(loadedExchangeRateApiKey);
+                    if (loadedDuckingVol !== undefined && loadedDuckingVol !== null) setDuckingVolume(loadedDuckingVol);
+                    if (loadedDuckingEnabled !== undefined) setDuckingEnabled(loadedDuckingEnabled);
+                    if (loadedMonitoringEnabled !== undefined) setMonitoringEnabled(loadedMonitoringEnabled);
+                    if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
+                    if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
+                    if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
+                    if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
+                    if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
+                    if (loadedDSPSettings) setDspSettings(loadedDSPSettings);
+                    if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
+                    
+                    const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
+                    if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
+                        setTickerModules(loadedTickerModules);
+                    } else {
+                        setTickerModules(DEFAULT_TICKER_MODULES);
                     }
-                }
-                setCategorizedHandles(storedHandles);
-            }
 
-            setIsLoading(false);
+                } catch (error) {
+                    console.error("Error loading non-handle data from DB. Some settings may be reset.", error);
+                    // Continua a execução para carregar pelo menos a biblioteca
+                }
+
+                // Tarefa 2: Carregar os handles da biblioteca (ponto comum de falha)
+                try {
+                    const loadedHandleKeys = await db.getAllKeys('categorizedHandles');
+                    const loadedHandlesData = await db.getAllVals<FileSystemDirectoryHandle | FileSystemDirectoryHandle[]>('categorizedHandles');
+                    if (loadedHandlesData && loadedHandlesData.length > 0) {
+                        const storedHandles = new Map<string, FileSystemDirectoryHandle[]>();
+                        for (let i = 0; i < loadedHandlesData.length; i++) {
+                            const key = loadedHandleKeys![i];
+                            if (typeof key === 'string') {
+                                const handlesOrHandle = loadedHandlesData[i];
+                                const handlesArray = Array.isArray(handlesOrHandle) ? handlesOrHandle : [handlesOrHandle];
+                                storedHandles.set(key, handlesArray);
+                            }
+                        }
+                        setCategorizedHandles(storedHandles);
+                    }
+                } catch (error) {
+                    console.error("Critical error loading library handles from DB. Library will be unavailable.", error);
+                    setCategorizedHandles(new Map()); // Garante que a biblioteca fique vazia
+                }
+
+                setIsLoadSuccessful(true); // Marca que o carregamento foi bem-sucedido
+            } catch (dbError) {
+                console.error("FATAL: Failed to initialize database. Application cannot save data.", dbError);
+                setIsLoadSuccessful(false); // Garante que NADA será salvo
+                setConfirmation({
+                    title: "Erro Crítico de Banco de Dados",
+                    message: "Não foi possível iniciar o banco de dados. Suas alterações não serão salvas. Tente reiniciar a aplicação.",
+                    isAlert: true,
+                    onConfirm: () => setConfirmation(null)
+                });
+            } finally {
+                setIsLoading(false);
+            }
         };
-        loadData();
+        
+        runInit();
     }, []);
 
-    // --- DB Persistence: Save on change ---
+    // --- DB Persistence: Save on change (agora com a proteção isLoadSuccessful) ---
     useEffect(() => { 
-        if (!isLoading) {
+        if (!isLoading && isLoadSuccessful) {
             const playlistToSave = playlist.filter(item => !item.transient);
             db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlistToSave));
         }
-    }, [playlist, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('cartwall', 'mainCartwall', stripFileObjects(cartPads)); }, [cartPads, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('scheduler', 'mainScheduler', schedulerEvents); }, [schedulerEvents, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'schedulerLastRan', schedulerLastRan); }, [schedulerLastRan, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'activeTheme', activeTheme); }, [activeTheme, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'layoutMode', layoutMode); }, [layoutMode, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'volume', volume); }, [volume, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'fadeSettings', fadeSettings); }, [fadeSettings, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'dspSettings', dspSettings); }, [dspSettings, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'geminiApiKey', geminiApiKey); }, [geminiApiKey, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'duckingEnabled', duckingEnabled); }, [duckingEnabled, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'monitoringEnabled', monitoringEnabled); }, [monitoringEnabled, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'tickerModules', tickerModules); }, [tickerModules, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading]);
-    useEffect(() => { if (!isLoading) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading]);
+    }, [playlist, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('cartwall', 'mainCartwall', stripFileObjects(cartPads)); }, [cartPads, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('scheduler', 'mainScheduler', schedulerEvents); }, [schedulerEvents, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'schedulerLastRan', schedulerLastRan); }, [schedulerLastRan, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'activeTheme', activeTheme); }, [activeTheme, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'layoutMode', layoutMode); }, [layoutMode, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'volume', volume); }, [volume, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'fadeSettings', fadeSettings); }, [fadeSettings, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'dspSettings', dspSettings); }, [dspSettings, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'geminiApiKey', geminiApiKey); }, [geminiApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingEnabled', duckingEnabled); }, [duckingEnabled, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'monitoringEnabled', monitoringEnabled); }, [monitoringEnabled, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'tickerModules', tickerModules); }, [tickerModules, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading, isLoadSuccessful]);
 
     useEffect(() => {
         return () => {
@@ -606,41 +634,42 @@ export const App = () => {
 
     }, [volume, isDucking, duckingEnabled, duckingVolume]);
 
+    // FIX: This useEffect now correctly routes the microphone audio to the broadcast
+    // and monitor buses, bypassing the main program mix to prevent unwanted feedback.
+    // It also properly handles the compressor state, ensuring the monitor path
+    // works whether the compressor is enabled or not.
     useEffect(() => {
         const context = audioContextRef.current;
-        const dspInput = dspChainInNodeRef.current;
+        const broadcastBus = broadcastMixBusRef.current;
         const compressor = micCompressorNodeRef.current;
         const monitorGain = micMonitorGainNodeRef.current;
     
         const cleanup = () => {
+            // Disconnect everything to be safe on re-run or unmount.
             if (micSourceNodeRef.current) {
                 try { micSourceNodeRef.current.disconnect(); } catch (e) {}
                 micSourceNodeRef.current = null;
             }
             if (compressor) {
-                try { compressor.disconnect(dspInput!); } catch (e) {}
-                try { compressor.disconnect(monitorGain!); } catch (e) {}
+                // A single disconnect removes all outgoing connections.
+                try { compressor.disconnect(); } catch (e) {}
             }
         };
     
-        if (isMicActive && micStreamRef.current && context && dspInput && compressor && monitorGain) {
+        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain) {
             const source = context.createMediaStreamSource(micStreamRef.current);
             micSourceNodeRef.current = source;
             
-            const mainProcessor = compressorEnabled ? compressor : source;
             if (compressorEnabled) {
+                // Path WITH compressor: source -> compressor -> [broadcastBus, monitorGain]
                 source.connect(compressor);
+                compressor.connect(broadcastBus); // To broadcast
+                compressor.connect(monitorGain);  // To monitor
+            } else {
+                // Path WITHOUT compressor: source -> [broadcastBus, monitorGain]
+                source.connect(broadcastBus); // To broadcast
+                source.connect(monitorGain);  // To monitor
             }
-            
-            mainProcessor.connect(dspInput);
-            
-            // Mic monitor path is separate and connects post-main-DSP to monitor bus
-            // No, it should be connected pre-main-DSP to the monitor bus for direct feedback.
-            // Let's stick with the original plan: mic output -> mic monitor gain -> monitor bus
-            // The mic signal also goes into the main DSP chain for broadcast.
-            // Let's correct this. The mic signal needs to be processed and monitored correctly.
-            // Flow: mic source -> mic compressor -> dsp input (for broadcast) AND -> mic monitor gain -> monitor bus (for local feedback)
-            // This is already set up.
         }
         
         return cleanup;
@@ -1073,6 +1102,7 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
+             // FIX: The variable 'config' was not defined. It should be 'teaserConfig'.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -1111,7 +1141,7 @@ export const App = () => {
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
 
             if (currentTrack.duration > 0) {
-                const logId = await db.addLogEntry({
+                await db.addLogEntry({
                     source: 'Playlist',
                     type: currentTrack.isStream ? 'stream' : (currentTrack.type === 'commercial' ? 'commercial' : (currentTrack.type === 'vignette' ? 'vignette' : 'music')),
                     name: currentTrack.name,
@@ -1763,89 +1793,61 @@ export const App = () => {
         setPlaylist([...untouchedPart, ...processedPlaylistPart]);
     };
     
+    // EFFECT TO BUILD LIBRARY TREE AND HYDRATE FILES FROM HANDLES
     useEffect(() => {
-        if (isLoading) return;
-        if (isHydrated) return;
+        if (categorizedHandles.size === 0) {
+            setLibraryTree({});
+            return;
+        };
 
         const processHandlesAndHydrate = async () => {
-            console.log("Starting hydration process...");
+            console.log("Starting hydration process with permission checks...");
             const newTree: LibraryTree = {};
             const allFilesMap = new Map<string, File>();
 
             for (const [category, handles] of categorizedHandles.entries()) {
                 if (category === 'Músicas') {
                     const musicSubcategories: MusicSubcategories = {};
-                    
                     for (const handle of handles) {
                         try {
-                            let permission = await handle.queryPermission({ mode: 'read' });
-                            if (permission === 'prompt') {
-                                try {
-                                    permission = await handle.requestPermission({ mode: 'read' });
-                                } catch (e) {
-                                    console.warn(`Permission request for ${handle.name} denied.`, e);
-                                    permission = 'denied';
-                                }
-                            }
+                            const permission = await handle.queryPermission({ mode: 'read' });
                             const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
-                            if (!musicSubcategories[subcategory]) {
-                                musicSubcategories[subcategory] = [];
-                            }
+                            if (!musicSubcategories[subcategory]) musicSubcategories[subcategory] = [];
 
                             if (permission === 'granted') {
                                 const { rootNode, filesMap } = await buildTreeFromHandle(handle);
                                 musicSubcategories[subcategory].push(rootNode);
-                                for (const [path, file] of filesMap.entries()) {
-                                    allFilesMap.set(path, file);
-                                }
+                                filesMap.forEach((file, path) => allFilesMap.set(normPath(path), file));
                             } else {
-                                const offlineNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                                musicSubcategories[subcategory].push(offlineNode);
-                                console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
+                                console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
+                                musicSubcategories[subcategory].push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
                             }
                         } catch (error) {
                              console.error(`Error processing handle ${handle.name}:`, error);
-                             const errorNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
                              const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
-                             if (!musicSubcategories[subcategory]) {
-                                musicSubcategories[subcategory] = [];
-                             }
-                             musicSubcategories[subcategory].push(errorNode);
+                             if (!musicSubcategories[subcategory]) musicSubcategories[subcategory] = [];
+                             musicSubcategories[subcategory].push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
                         }
                     }
-                    for (const subcategory in musicSubcategories) {
-                        musicSubcategories[subcategory].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-                    }
+                    Object.values(musicSubcategories).forEach(sub => sub.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })));
                     newTree[category] = musicSubcategories;
 
                 } else {
                     const categoryNodes: FileNode[] = [];
                     for (const handle of handles) {
                         try {
-                            let permission = await handle.queryPermission({ mode: 'read' });
-                            if (permission === 'prompt') {
-                                try {
-                                    permission = await handle.requestPermission({ mode: 'read' });
-                                } catch(e) {
-                                    console.warn(`Permission request for ${handle.name} denied.`, e);
-                                    permission = 'denied';
-                                }
-                            }
+                            const permission = await handle.queryPermission({ mode: 'read' });
                             if (permission === 'granted') {
                                 const { rootNode, filesMap } = await buildTreeFromHandle(handle);
                                 categoryNodes.push(rootNode);
-                                for (const [path, file] of filesMap.entries()) {
-                                    allFilesMap.set(path, file);
-                                }
+                                filesMap.forEach((file, path) => allFilesMap.set(normPath(path), file));
                             } else {
-                                const offlineNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                                categoryNodes.push(offlineNode);
-                                console.warn(`Permission not granted for ${handle.name}. Displaying as offline.`);
+                                console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
+                                categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
                             }
                         } catch (error) {
                              console.error(`Error processing handle ${handle.name}:`, error);
-                             const errorNode: FileNode = { name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true };
-                            categoryNodes.push(errorNode);
+                            categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
                         }
                     }
                     if (categoryNodes.length > 0) {
@@ -1855,61 +1857,53 @@ export const App = () => {
                 }
             }
 
-
             setLibraryTree(newTree);
 
-            const playlistHydrationPromises = playlist.map(async (item) => {
-                const file = allFilesMap.get(normPath(item.path));
-                if (file) {
-                    const duration = await getAudioDuration(file);
-                    const metadata = extractMetadataFromPath(item.path, item.name);
-                    return { ...item, file, isOffline: false, duration, formattedDuration: formatDuration(duration), artist: metadata.artist, album: metadata.album };
-                }
-                return { ...item, isOffline: true };
-            });
-
-            const cartPadsHydrationPromises = cartPads.map(async (pad) => {
-                if (pad.path) {
-                    const file = allFilesMap.get(normPath(pad.path));
+            const hydrateItems = async <T extends { path: string | null }>(items: T[], createObjectUrl: boolean): Promise<T[]> => {
+                const hydrationPromises = items.map(async (item) => {
+                    if (!item.path) return { ...item, isOffline: true };
+                    const file = allFilesMap.get(normPath(item.path));
                     if (file) {
                         const duration = await getAudioDuration(file);
-                        setCartObjectUrls(urls => {
-                            const newUrls = { ...urls };
-                            if (newUrls[pad.num]) URL.revokeObjectURL(newUrls[pad.num]);
-                            newUrls[pad.num] = URL.createObjectURL(file);
-                            return newUrls;
-                        });
-                        return { ...pad, file, isOffline: false, totalDuration: duration };
+                        if (createObjectUrl && 'num' in item) {
+                            setCartObjectUrls(urls => {
+                                const newUrls = { ...urls };
+                                const padNum = (item as any).num;
+                                if (newUrls[padNum]) URL.revokeObjectURL(newUrls[padNum]);
+                                newUrls[padNum] = URL.createObjectURL(file);
+                                return newUrls;
+                            });
+                        }
+                        const metadata = 'name' in item ? extractMetadataFromPath(item.path, (item as any).name) : {};
+                        return { ...item, file, isOffline: false, duration, totalDuration: duration, formattedDuration: formatDuration(duration), ...metadata };
                     }
-                }
-                return { ...pad, isOffline: true };
-            });
-
-            const [hydratedPlaylist, hydratedCartPads] = await Promise.all([
-                Promise.all(playlistHydrationPromises),
-                Promise.all(cartPadsHydrationPromises)
-            ]);
+                    return { ...item, isOffline: true };
+                });
+                return Promise.all(hydrationPromises);
+            };
             
-            setPlaylist(hydratedPlaylist);
-            setCartPads(hydratedCartPads);
-            setIsHydrated(true);
+            setPlaylist(await hydrateItems(playlist, false) as PlaylistItem[]);
+            setCartPads(await hydrateItems(cartPads, true) as CartPadType[]);
+            
             console.log("Hydration process finished.");
         };
 
         processHandlesAndHydrate();
-    }, [isLoading, isHydrated, categorizedHandles, folderSubcategoryMap]);
+    }, [categorizedHandles, folderSubcategoryMap]);
 
     const addFolderWithMetadata = async (handle: FileSystemDirectoryHandle, category: string, subcategory?: string) => {
         if (category === 'Músicas' && subcategory) {
             setFolderSubcategoryMap(prev => ({ ...prev, [handle.name]: subcategory }));
         }
-        
-        const currentHandles = categorizedHandles.get(category) || [];
-        const newHandles = [...currentHandles, handle];
-        setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
-        await db.setVal('categorizedHandles', category, newHandles);
-
-        setIsHydrated(false);
+    
+        setCategorizedHandles(prevMap => {
+            const newMap = new Map(prevMap);
+            const currentHandles = newMap.get(category) || [];
+            const newHandles = [...currentHandles, handle];
+            newMap.set(category, newHandles);
+            db.setVal('categorizedHandles', category, newHandles);
+            return newMap;
+        });
     };
 
     const promptForFolder = async (category: string, subcategory?: string) => {
@@ -1955,20 +1949,52 @@ export const App = () => {
     };
 
     const handleRemoveCategorizedFolder = async (category: string, handleToRemove: FileSystemDirectoryHandle) => {
-        const newHandles = (categorizedHandles.get(category) || []).filter(h => h.name !== handleToRemove.name);
-        if (newHandles.length > 0) {
-            setCategorizedHandles(prev => new Map(prev).set(category, newHandles));
-            await db.setVal('categorizedHandles', category, newHandles);
-        } else {
-            setCategorizedHandles(prev => {
-                const newMap = new Map(prev);
+        setCategorizedHandles(prevMap => {
+            const newMap = new Map(prevMap);
+            const currentHandles = newMap.get(category) || [];
+            const newHandles = currentHandles.filter(h => h.name !== handleToRemove.name);
+    
+            if (newHandles.length > 0) {
+                newMap.set(category, newHandles);
+                db.setVal('categorizedHandles', category, newHandles);
+            } else {
                 newMap.delete(category);
-                return newMap;
-            });
-            await db.deleteVal('categorizedHandles', category);
-        }
-         setIsHydrated(false);
+                db.deleteVal('categorizedHandles', category);
+            }
+            return newMap;
+        });
     };
+
+    const handleRequestPermission = useCallback(async (node: FileNode) => {
+        // Encontra o handle raiz correspondente ao nó offline clicado.
+        const rootFolderName = normPath(node.path).split('/')[0];
+        let rootHandle: FileSystemDirectoryHandle | undefined;
+        for (const handles of categorizedHandles.values()) {
+            const found = handles.find(h => normPath(h.name) === rootFolderName);
+            if (found) {
+                rootHandle = found;
+                break;
+            }
+        }
+
+        if (!rootHandle) {
+            setConfirmation({ title: "Erro", message: "Não foi possível encontrar a pasta raiz para solicitar permissão.", isAlert: true, onConfirm: () => setConfirmation(null) });
+            return;
+        }
+
+        try {
+            // Solicita a permissão ao usuário
+            const permission = await rootHandle.requestPermission({ mode: 'read' });
+            if (permission === 'granted') {
+                // Se concedida, força a re-hidratação da biblioteca, que agora encontrará a permissão.
+                setCategorizedHandles(prev => new Map(prev));
+            } else {
+                setConfirmation({ title: "Permissão Negada", message: "O acesso à pasta foi negado. A pasta continuará indisponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
+            }
+        } catch (err) {
+            console.error("Error requesting permission:", err);
+        }
+    }, [categorizedHandles]);
 
     const handleContextMenu = (e: React.MouseEvent, target: any) => {
         e.preventDefault();
@@ -2799,6 +2825,7 @@ export const App = () => {
                     onOpenCategorySelector={() => setIsCategorySelectionOpen(true)}
                     isLibraryConnected={categorizedHandles.size > 0}
                     onContextMenu={handleContextMenu}
+                    onRequestPermission={handleRequestPermission}
                 />
                 
                 <div className="center-panel">
@@ -2893,7 +2920,7 @@ export const App = () => {
             {confirmation && <ConfirmationModal isOpen={!!confirmation} {...confirmation} onCancel={() => setConfirmation(null)} />}
             {isVignetteModalOpen && <InsertVignettesModal isOpen={isVignetteModalOpen} onClose={() => setIsVignetteModalOpen(false)} onInsert={handleInsertVignettes} libraryTree={libraryTree} />}
             {isSchedulerModalOpen && <SchedulerModal isOpen={isSchedulerModalOpen} onClose={() => setIsSchedulerModalOpen(false)} events={schedulerEvents} onSaveEvent={handleSaveSchedulerEvent} onDeleteEvent={handleDeleteSchedulerEvent} libraryTree={libraryTree} />}
-            {isOptionsModalOpen && <OptionsModal isOpen={isOptionsModalOpen} onClose={() => setIsOptionsModalOpen(false)} duckingVolume={duckingVolume} onDuckingVolumeChange={setDuckingVolume} openWeatherApiKey={openWeatherApiKey} onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey} exchangeRateApiKey={exchangeRateApiKey} onExchangeRateApiKeyUpdate={setExchangeRateApiKey} geminiApiKey={geminiApiKey} onGeminiApiKeyUpdate={setGeminiApiKey} rssFeedUrl={rssFeedUrl} onRssFeedUrlUpdate={setRssFeedUrl} setConfirmation={setConfirmation} />}
+            {isOptionsModalOpen && <OptionsModal isOpen={isOptionsModalOpen} onClose={() => setIsOptionsModalOpen(false)} duckingVolume={duckingVolume} onDuckingVolumeChange={setDuckingVolume} openWeatherApiKey={openWeatherApiKey} onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey} geminiApiKey={geminiApiKey} onGeminiApiKeyUpdate={setGeminiApiKey} exchangeRateApiKey={exchangeRateApiKey} onExchangeRateApiKeyUpdate={setExchangeRateApiKey} rssFeedUrl={rssFeedUrl} onRssFeedUrlUpdate={setRssFeedUrl} setConfirmation={setConfirmation} />}
             {isLayoutModalOpen && <LayoutModal isOpen={isLayoutModalOpen} onClose={() => setIsLayoutModalOpen(false)} currentLayout={layoutMode} onSelectLayout={setLayoutMode} />}
             {isFadeOptionsModalOpen && <FadeOptionsModal isOpen={isFadeOptionsModalOpen} onClose={() => setIsFadeOptionsModalOpen(false)} settings={fadeSettings} onSettingsChange={setFadeSettings} />}
             {isTransmissaoModalOpen && <TransmissaoModal isOpen={isTransmissaoModalOpen} onClose={() => setIsTransmissaoModalOpen(false)} encoders={encoders} setEncoders={setEncoders} analyserNode={masterAnalyserNodeRef.current} setConfirmation={setConfirmation} isBroadcasting={isBroadcasting} onToggleBroadcast={handleToggleBroadcast} />}

@@ -778,6 +778,7 @@ button:disabled, input:disabled, select:disabled {
     font-weight: 500;
     font-size: 13px;
     transition: background-color 0.2s;
+    position: relative;
 }
 .library-item summary::-webkit-details-marker { display: none; }
 .library-item summary:hover { background-color: var(--bg-tertiary); }
@@ -800,11 +801,39 @@ button:disabled, input:disabled, select:disabled {
 
 .offline-item {
     opacity: 0.6;
+    color: var(--text-tertiary);
+}
+.offline-item > details > summary:hover {
+    background-color: var(--bg-primary);
 }
 .offline-item span {
     text-decoration: line-through;
     text-decoration-color: var(--accent-red);
 }
+
+.btn-reconnect {
+    margin-left: auto;
+    background-color: var(--accent-blue);
+    color: white;
+    border: none;
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 1; /* Override parent opacity */
+    transition: background-color 0.2s;
+}
+.btn-reconnect:hover {
+    background-color: #60a5fa; /* Lighter blue */
+}
+.btn-reconnect .material-symbols-outlined {
+    font-size: 14px;
+}
+
 
 .empty-folder {
     color: var(--text-tertiary);
