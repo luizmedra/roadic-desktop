@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { PlaybackLogEntry } from '../../types';
+import { CommercialContract, PlaybackLogEntry, ReportType } from '../../types';
 import * as db from '../../db';
 import { Icon } from '../Icon';
 import { formatDuration } from '../../utils';
 
 // TIPOS DE DADOS PARA OS NOVOS RELATÓRIOS
-type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance';
-
 interface ArtistReportItem {
     artist: string;
     count: number;
@@ -36,12 +34,14 @@ const getLocalDateString = (date: Date): string => {
 export const ReportsModal = ({
     isOpen,
     onClose,
+    commercialContracts,
 }: {
     isOpen: boolean;
     onClose: () => void;
+    commercialContracts: CommercialContract[];
 }) => {
     const [reportData, setReportData] = useState<any[]>([]);
-    const [reportType, setReportType] = useState<ReportType>('topArtists');
+    const [reportType, setReportType] = useState<ReportType>('proofOfPerformance');
     
     const [startDate, setStartDate] = useState(() => getLocalDateString(new Date()));
     const [endDate, setEndDate] = useState(() => getLocalDateString(new Date()));
@@ -50,7 +50,17 @@ export const ReportsModal = ({
     const [reportGenerated, setReportGenerated] = useState(false);
     
     // State for Proof of Performance report
-    const [uniqueSpots, setUniqueSpots] = useState<{ name: string, path: string }[]>([]);
+    // This now derives its value directly from the contracts, not from scanning logs.
+    const uniqueSpots = React.useMemo(() => {
+        const spotMap = new Map<string, { name: string, path: string }>();
+        commercialContracts.forEach(contract => {
+            if (contract.spotPath && !spotMap.has(contract.spotPath)) {
+                spotMap.set(contract.spotPath, { name: contract.spotName, path: contract.spotPath });
+            }
+        });
+        return Array.from(spotMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+    }, [commercialContracts]);
+
     const [selectedSpotPath, setSelectedSpotPath] = useState<string>('');
     
     const isDateRangeValid = new Date(startDate) <= new Date(endDate);
@@ -66,18 +76,8 @@ export const ReportsModal = ({
             const [endY, endM, endD] = endDate.split('-').map(Number);
             const end = new Date(endY, endM - 1, endD, 23, 59, 59, 999);
             
-            const fetchedLogs = await db.getLogsInRange(start, end);
-
-            // Populate unique spots for the dropdown if needed
-            const spotMap = new Map<string, { name: string, path: string }>();
-            fetchedLogs.forEach(log => {
-                if ((log.type === 'commercial' || log.type === 'cartwall') && !spotMap.has(log.path)) {
-                    spotMap.set(log.path, { name: log.name, path: log.path });
-                }
-            });
-            const spots = Array.from(spotMap.values()).sort((a, b) => a.name.localeCompare(b.name));
-            setUniqueSpots(spots);
-
+            const fetchedLogs = (await db.getLogsInRange(start, end)) || [];
+            
             if (reportType === 'proofOfPerformance') {
                 if (selectedSpotPath) {
                     const spotLog = fetchedLogs
@@ -149,9 +149,8 @@ export const ReportsModal = ({
             const today = getLocalDateString(new Date());
             setStartDate(today);
             setEndDate(today);
-            setReportType('topArtists');
+            setReportType('proofOfPerformance');
             setSelectedSpotPath('');
-            setUniqueSpots([]);
         }
     }, [isOpen]);
     
@@ -217,11 +216,17 @@ export const ReportsModal = ({
 
 
     const renderTable = () => {
+        if (!reportGenerated) {
+            return <div className="empty-placeholder"><Icon name="insights"/>Gere um relatório para exibir os dados.</div>;
+        }
         if (isLoading) {
             return <div className="empty-placeholder"><div className="spinner"></div>Carregando...</div>;
         }
-        if (!reportGenerated || reportData.length === 0) {
-             return <div className="empty-placeholder"><Icon name="search_off"/>{reportGenerated ? 'Nenhum registro encontrado.' : 'Gere um relatório para exibir os dados.'}</div>;
+        if (reportType === 'proofOfPerformance' && !selectedSpotPath && uniqueSpots.length > 0) {
+             return <div className="empty-placeholder"><Icon name="ads_click"/>Selecione um spot na lista acima e gere o relatório.</div>;
+        }
+        if (reportData.length === 0) {
+             return <div className="empty-placeholder"><Icon name="search_off"/>Nenhum registro encontrado para os critérios selecionados.</div>;
         }
 
         switch (reportType) {
@@ -321,26 +326,29 @@ export const ReportsModal = ({
                     <button onClick={onClose} className="close-button" aria-label="Fechar"><Icon name="close"/></button>
                 </div>
                 <div className="reports-modal-body">
-                    <div className="report-generator-controls" style={{ gridTemplateColumns: reportType === 'proofOfPerformance' ? '1fr 1fr 1fr 1fr auto' : '2fr 1fr 1fr auto' }}>
+                    <div className="report-generator-controls">
                         <div className="form-group">
                             <label>Tipo de Relatório</label>
                             <select value={reportType} onChange={e => {
-                                setReportType(e.target.value as ReportType);
+                                const newType = e.target.value as ReportType;
+                                setReportType(newType);
                                 setReportData([]);
                                 setReportGenerated(false);
-                                setSelectedSpotPath('');
+                                if (newType !== 'proofOfPerformance') {
+                                    setSelectedSpotPath('');
+                                }
                             }}>
+                                <option value="proofOfPerformance">Comprovação (Spots)</option>
                                 <option value="topArtists">Artistas Mais Tocados</option>
                                 <option value="topTracks">Músicas Mais Tocadas</option>
                                 <option value="topCommercials">Spots Mais Tocados</option>
-                                <option value="proofOfPerformance">Comprovação (Spots)</option>
                                 <option value="fullLog">Log de Reprodução Completo</option>
                             </select>
                         </div>
                         {reportType === 'proofOfPerformance' && (
                              <div className="form-group">
                                 <label>Spot Comercial</label>
-                                <select value={selectedSpotPath} onChange={e => setSelectedSpotPath(e.target.value)} disabled={uniqueSpots.length === 0}>
+                                <select value={selectedSpotPath} onChange={e => setSelectedSpotPath(e.target.value)}>
                                     <option value="">-- Selecione um Spot --</option>
                                     {uniqueSpots.map(spot => <option key={spot.path} value={spot.path}>{spot.name}</option>)}
                                 </select>
@@ -354,7 +362,7 @@ export const ReportsModal = ({
                             <label htmlFor="report-end-date">Data de Fim</label>
                             <input type="date" id="report-end-date" value={endDate} onChange={e => setEndDate(e.target.value)} />
                         </div>
-                        <button className="btn-confirm" onClick={fetchAndProcessLogs} disabled={isLoading || !isDateRangeValid || (reportType === 'proofOfPerformance' && !selectedSpotPath)}>
+                        <button className="btn-confirm" onClick={fetchAndProcessLogs} disabled={isLoading || !isDateRangeValid}>
                             {isLoading ? 'Gerando...' : 'Gerar Relatório'}
                         </button>
                     </div>

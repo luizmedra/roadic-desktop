@@ -1566,56 +1566,54 @@ export const App = () => {
         return null;
     }, [isPlaying, duration, currentTime]);
 
+    // FIX: Define the scanForDuplicatesAndPrompt function to handle duplicate tracks when adding a folder.
     const scanForDuplicatesAndPrompt = useCallback((originalPlaylist: PlaylistItem[], newItems: PlaylistItem[]) => {
-        const existingArtists = new Set<string>();
-        originalPlaylist.forEach(item => {
-            if (item.type === 'music' && !item.isSnippet) {
-                getArtistsFromString(item.artist).forEach(artist => existingArtists.add(artist.toLowerCase()));
-            }
-        });
-    
-        const artistsSeenInThisDrop = new Set<string>();
-        const duplicateItems: PlaylistItem[] = [];
-    
-        newItems.forEach(newItem => {
-            if (newItem.type !== 'music' || newItem.isSnippet) return;
-            
-            const newArtists = getArtistsFromString(newItem.artist).map(a => a.toLowerCase());
-            let isDuplicate = false;
-    
-            for (const artist of newArtists) {
-                if (existingArtists.has(artist) || artistsSeenInThisDrop.has(artist)) {
-                    isDuplicate = true;
-                    break; 
-                }
-            }
-            
-            if (isDuplicate) {
-                duplicateItems.push(newItem);
-            } else {
-                newArtists.forEach(artist => artistsSeenInThisDrop.add(artist));
-            }
-        });
-    
-        if (duplicateItems.length > 0) {
-            const duplicateIds = new Set(duplicateItems.map(item => item.id));
+        const originalPaths = new Set(originalPlaylist.map(item => normPath(item.path)));
+        const duplicatesInNewItems = newItems.filter(newItem => originalPaths.has(normPath(newItem.path)));
+
+        if (duplicatesInNewItems.length === 0) {
+            return;
+        }
+
+        const newItemsIdsToMark = new Set(duplicatesInNewItems.map(item => item.id));
+
+        const updatePlaylistWithDuplicates = () => {
+            setPlaylist(currentPlaylist => {
+                return currentPlaylist.map(item => {
+                    if (newItemsIdsToMark.has(item.id)) {
+                        return { ...item, isDuplicate: true };
+                    }
+                    return item;
+                });
+            });
+        };
+
+        if (repetitionRules.enabled) {
+            // If rules are on, just mark them automatically without a prompt.
+            updatePlaylistWithDuplicates();
             setConfirmation({
-                title: "Artistas Repetidos Encontrados",
-                message: `Foram encontrados ${duplicateItems.length} áudios com artistas que já existem na playlist ou na pasta adicionada. Deseja marcá-los para serem pulados automaticamente?`,
-                confirmText: "Sim, marcar",
-                cancelText: "Não, manter",
+                title: "Áudios Duplicados Encontrados",
+                message: `Foram encontrados ${duplicatesInNewItems.length} áudio(s) duplicados. Como as regras de repetição estão ativas, eles foram marcados como "já executados" para evitar repetições.`,
+                isAlert: true,
+                onConfirm: () => setConfirmation(null),
+            });
+        } else {
+            // If rules are off, ask the user.
+            setConfirmation({
+                title: "Áudios Duplicados Encontrados",
+                message: `Você adicionou uma pasta que contém ${duplicatesInNewItems.length} áudio(s) que já existem na playlist. Deseja marcá-los como "executados" para evitar repetição?`,
+                confirmText: "Sim, Marcar",
+                cancelText: "Não, Manter Todos",
                 onConfirm: () => {
-                    setPlaylist(currentPlaylist => 
-                        currentPlaylist.map(item => 
-                            duplicateIds.has(item.id) ? { ...item, isDuplicate: true } : item
-                        )
-                    );
+                    updatePlaylistWithDuplicates();
                     setConfirmation(null);
                 },
-                onCancel: () => setConfirmation(null)
+                onCancel: () => {
+                    setConfirmation(null); // Do nothing, keep them as playable.
+                },
             });
         }
-    }, []);
+    }, [repetitionRules.enabled, setConfirmation, setPlaylist]);
 
     const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, index: number) => {
         const path = dataTransfer.getData('application/x-roadic-node-path');
@@ -2953,7 +2951,7 @@ export const App = () => {
             }} />}
             {isTickerOptionsModalOpen && <TickerOptionsModal isOpen={isTickerOptionsModalOpen} onClose={() => setIsTickerOptionsModalOpen(false)} modules={tickerModules} onModulesChange={setTickerModules} />}
             {isRepetitionRulesModalOpen && <RepetitionRulesModal isOpen={isRepetitionRulesModalOpen} onClose={() => setIsRepetitionRulesModalOpen(false)} rules={repetitionRules} onSave={setRepetitionRules} />}
-            {isReportsModalOpen && <ReportsModal isOpen={isReportsModalOpen} onClose={() => setIsReportsModalOpen(false)} />}
+            {isReportsModalOpen && <ReportsModal isOpen={isReportsModalOpen} onClose={() => setIsReportsModalOpen(false)} commercialContracts={commercialContracts} />}
             {coPilotModalConfig && <CoPilotModal isOpen={!!coPilotModalConfig} onClose={() => setCoPilotModalConfig(null)} config={coPilotModalConfig} geminiApiKey={geminiApiKey} />}
             {isRadioProgramModalOpen && <RadioProgramModal isOpen={isRadioProgramModalOpen} onClose={() => setIsRadioProgramModalOpen(false)} programs={radioPrograms} onSaveProgram={handleSaveRadioProgram} onDeleteProgram={handleDeleteRadioProgram} />}
             {isAILogsModalOpen && <AILogsModal isOpen={isAILogsModalOpen} onClose={() => setIsAILogsModalOpen(false)} />}

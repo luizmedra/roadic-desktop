@@ -303,3 +303,6 @@ export interface CoPilotModalConfig {
     targetItemName?: string;
     insertIndex: number;
 }
+
+// --- REPORTING ---
+export type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance';

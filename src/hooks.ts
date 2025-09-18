@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent, MusicSubcategories, FileNode } from './types';
+import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent, MusicSubcategories, FileNode, BlocoComercialInteligenteEvent } from './types';
 import { findNodeByPath, flattenFolder, getAudioDuration, formatDuration, normPath, VIGNETTE_CATEGORIES } from './utils';
 
 // --- SCHEDULER ENGINE ---
@@ -123,6 +123,19 @@ export const useScheduler = ({
                 name: `[BLOCO COMERCIAL] ${eventData.playlistName}`,
                 duration: 0, formattedDuration: '00:00', path: `event_placeholder_${e.id}`,
                 type: 'bloco_comercial_placeholder', event: e, runTime: triggerTime, transient: true,
+            });
+        } else if (e.action === 'bloco_comercial_inteligente') {
+            const eventData = e as BlocoComercialInteligenteEvent;
+            items.push({
+                id: `evt_placeholder_${e.id}_${triggerTime.getTime()}`,
+                name: `[BLOCO COMERCIAL INTELIGENTE] (${eventData.spotCount} spots)`,
+                duration: 0,
+                formattedDuration: '00:00',
+                path: `event_placeholder_${e.id}`,
+                type: 'bloco_comercial_placeholder',
+                event: e,
+                runTime: triggerTime,
+                transient: true,
             });
         } else if (e.action === 'musica_aleatoria') {
             const folderPath = (e as MusicaAleatoriaEvent).folderPath;

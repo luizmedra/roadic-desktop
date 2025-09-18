@@ -118,7 +118,7 @@ export const CommercialContractModal = ({
         if (contract.endDate < today) return { text: 'Expirado', color: 'var(--accent-pink)'};
         if (contract.startDate > today) return { text: 'Agendado', color: 'var(--accent-blue)'};
         if (contract.currentInsertions >= contract.totalInsertions) return { text: 'Concluído', color: 'var(--accent-green)'};
-        if (contract.startTime <= currentTime && contract.endTime > currentTime && contract.days.includes(now.getDay())) {
+        if (contract.startTime <= currentTime && contract.endTime >= currentTime && contract.days.includes(now.getDay())) {
             return { text: 'Ativo', color: 'var(--accent-green)'};
         }
         return { text: 'Pausado (Fora do Horário)', color: 'var(--text-secondary)'};
@@ -140,7 +140,7 @@ export const CommercialContractModal = ({
                                     <Icon name="add_circle" /> Adicionar Novo Contrato
                                 </button>
                             </div>
-                            <div className="program-list-header" style={{gridTemplateColumns: '2fr 2fr 1fr 1fr 1fr'}}>
+                            <div className="program-list-header" style={{gridTemplateColumns: '2fr 2fr 1.5fr 1fr 1fr'}}>
                                 <span>Cliente</span>
                                 <span>Spot</span>
                                 <span>Progresso</span>
@@ -153,8 +153,9 @@ export const CommercialContractModal = ({
                                 ) : (
                                     [...contracts].sort((a,b) => a.clientName.localeCompare(b.clientName)).map(contract => {
                                         const status = getStatus(contract);
+                                        const progressPercentage = contract.totalInsertions > 0 ? (contract.currentInsertions / contract.totalInsertions) * 100 : 0;
                                         return (
-                                            <li key={contract.id} className="program-item" style={{gridTemplateColumns: '2fr 2fr 1fr 1fr 1fr'}}>
+                                            <li key={contract.id} className="program-item" style={{gridTemplateColumns: '2fr 2fr 1.5fr 1fr 1fr'}}>
                                                 <div className="program-list-info">
                                                     <strong className="program-list-name">{contract.clientName}</strong>
                                                     <span className="program-list-details">
@@ -162,7 +163,12 @@ export const CommercialContractModal = ({
                                                     </span>
                                                 </div>
                                                 <span title={contract.spotPath}>{contract.spotName}</span>
-                                                <span>{contract.currentInsertions} / {contract.totalInsertions}</span>
+                                                <div>
+                                                    <span>{contract.currentInsertions} / {contract.totalInsertions}</span>
+                                                    <div className="contract-progress-container">
+                                                        <div className="contract-progress-fill" style={{ width: `${progressPercentage}%` }}></div>
+                                                    </div>
+                                                </div>
                                                 <span style={{ color: status.color, fontWeight: 600 }}>{status.text}</span>
                                                 <div className="program-list-controls">
                                                     <button className="btn-edit" onClick={() => handleOpenForm(contract)}><Icon name="edit" /> Editar</button>
