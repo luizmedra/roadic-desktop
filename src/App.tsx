@@ -184,7 +184,16 @@ export const App = () => {
     const [openWeatherApiKey, setOpenWeatherApiKey] = useState('646c68dc178a72ff1dc7582ad7ab94cd');
     const [geminiApiKey, setGeminiApiKey] = useState('');
     const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
-    const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ enabled: true, overlap: 6, fadeOut: 3, minDuration: 15 });
+    const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ 
+        enabled: true, 
+        overlap: 6, 
+        fadeOut: 3, 
+        minDuration: 15,
+        smartTransitions: false,
+        analysisDuration: 3,
+        silenceThreshold: -50,
+        pauseDuration: 0.5,
+    });
     const [dspSettings, setDspSettings] = useState<DSPSettings>(DEFAULT_DSP_SETTINGS);
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
         enabled: false,
@@ -240,6 +249,7 @@ export const App = () => {
     const [radioPrograms, setRadioPrograms] = useState<RadioProgram[]>([]);
     const [commercialContracts, setCommercialContracts] = useState<CommercialContract[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
+    const [audioAnalysisCache, setAudioAnalysisCache] = useState(new Map<string, { introType: PlaylistItem['introType'], outroType: PlaylistItem['outroType'] }>());
 
 
     // --- Refs ---
@@ -254,6 +264,7 @@ export const App = () => {
     const playerPathRefA = useRef<string | null>(null);
     const playerPathRefB = useRef<string | null>(null);
     const activePlayerRef = useRef<'a' | 'b'>('a');
+    // FIX: Add ref to prevent race condition between onended event and crossfade logic.
     const isTransitioningRef = useRef(false);
     const silenceStartTimeRef = useRef<number | null>(null);
 
@@ -507,7 +518,8 @@ export const App = () => {
                     if (loadedTheme) setActiveTheme(loadedTheme);
                     if (loadedLayoutMode) setLayoutMode(loadedLayoutMode);
                     if (loadedVolume !== undefined && loadedVolume !== null) setVolume(loadedVolume);
-                    if (loadedFade) setFadeSettings(loadedFade);
+                    // FIX: Merge loaded settings with defaults to prevent errors with new properties.
+                    if (loadedFade) setFadeSettings(prev => ({ ...prev, ...loadedFade }));
                     if (loadedEncoders) setEncoders(loadedEncoders);
                     if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
                     if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
@@ -517,10 +529,17 @@ export const App = () => {
                     if (loadedMonitoringEnabled !== undefined) setMonitoringEnabled(loadedMonitoringEnabled);
                     if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
                     if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
-                    if (loadedRepetitionRules) setRepetitionRules(loadedRepetitionRules);
+                    // FIX: Merge loaded settings with defaults.
+                    if (loadedRepetitionRules) setRepetitionRules(prev => ({ ...prev, ...loadedRepetitionRules }));
                     if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
                     if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
-                    if (loadedDSPSettings) setDspSettings(loadedDSPSettings);
+                    // FIX: Deep merge loaded DSP settings with defaults.
+                    if (loadedDSPSettings) {
+                        setDspSettings(prev => ({
+                            eq: { ...prev.eq, ...loadedDSPSettings.eq },
+                            compressor: { ...prev.compressor, ...loadedDSPSettings.compressor },
+                        }));
+                    }
                     if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
                     
                     const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
@@ -685,7 +704,12 @@ export const App = () => {
     const currentTrack = playlist[currentTrackIndex] || null;
     
     const handleNextTrack = useCallback(async (isManualSkip = false) => {
-        if (isTransitioningRef.current && !isManualSkip) return;
+        // FIX: If a manual skip happens during a transition, allow it but stop the transition.
+        if (isTransitioningRef.current && isManualSkip) {
+            isTransitioningRef.current = false;
+        } else if (isTransitioningRef.current) {
+            return;
+        }
     
         const finishedTrack = playlist[currentTrackIndex];
         if (finishedTrack && finishedTrack.contractId) {
@@ -1470,6 +1494,7 @@ export const App = () => {
 
     const handleTrackEnd = () => {
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+        // FIX: Add check for isTransitioningRef to prevent the onended event from interfering with a crossfade.
         if (!audio || isTransitioningRef.current) return;
         if (repeatMode === 'one' && currentTrack) {
             audio.currentTime = 0;
@@ -1528,64 +1553,98 @@ export const App = () => {
     
         if (!fadeSettings.enabled || isTransitioningRef.current) return;
         
-        if (currentTrack?.type !== 'music' || currentTrack.isSnippet) return;
-        if (activeAudio.duration < fadeSettings.minDuration) return;
-
-        const timeRemaining = activeAudio.duration - activeAudio.currentTime;
-        if (timeRemaining > fadeSettings.overlap) return;
-    
         const nextIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline);
         if (nextIndex === -1) return;
         
         const nextTrack = playlist[nextIndex];
+        
+        if (currentTrack?.type !== 'music' || nextTrack.type !== 'music' || currentTrack.isSnippet || nextTrack.isSnippet) return;
+        if (activeAudio.duration < fadeSettings.minDuration || nextTrack.duration < fadeSettings.minDuration) return;
 
-        if (nextTrack.type !== 'music' || nextTrack.isSnippet || nextTrack.duration < fadeSettings.minDuration) return;
-
+        const timeRemaining = activeAudio.duration - activeAudio.currentTime;
+        if (timeRemaining > fadeSettings.overlap) return;
+    
+        // FIX: Set the isTransitioningRef to true at the start of the transition.
         isTransitioningRef.current = true;
         
         const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
         const activeMonitorGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
         const inactiveMonitorGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
-        
-        if (inactiveAudio && nextTrack.file) {
-            inactiveAudio.src = URL.createObjectURL(nextTrack.file);
-            inactiveAudio.currentTime = 0;
-            inactiveAudio.play().catch(console.error);
-        }
-        
-        const now = audioContextRef.current!.currentTime;
-        const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
-        
-        if (activeMonitorGain) {
-            activeMonitorGain.gain.cancelScheduledValues(now);
-            activeMonitorGain.gain.setValueAtTime(activeMonitorGain.gain.value, now);
-            activeMonitorGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
-        }
+        const context = audioContextRef.current;
 
-        if (inactiveMonitorGain) {
-            inactiveMonitorGain.gain.cancelScheduledValues(now);
-            inactiveMonitorGain.gain.setValueAtTime(0, now);
-            inactiveMonitorGain.gain.linearRampToValueAtTime(isMicActive && duckingEnabled ? duckingVolume : volume, now + fadeOutDuration);
-        }
-        
-        setTimeout(() => {
-            if (activeAudio) {
-                activeAudio.pause();
-                activeAudio.currentTime = 0;
-            }
+        const performTransition = (transitionType: 'crossfade' | 'hardcut' | 'pausefade') => {
+            if (!context) { isTransitioningRef.current = false; return; }
             
+            const now = context.currentTime;
+
+            if (transitionType === 'hardcut') {
+                handleNextTrack(true);
+                isTransitioningRef.current = false;
+                return;
+            }
+
+            if (inactiveAudio && nextTrack.file) {
+                inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+                inactiveAudio.currentTime = 0;
+            }
+
+            const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
+
             if (activeMonitorGain) {
-                const targetVolume = isMicActive && duckingEnabled ? duckingVolume : volume;
-                activeMonitorGain.gain.cancelScheduledValues(audioContextRef.current!.currentTime);
-                activeMonitorGain.gain.setValueAtTime(targetVolume, audioContextRef.current!.currentTime);
+                activeMonitorGain.gain.cancelScheduledValues(now);
+                activeMonitorGain.gain.setValueAtTime(activeMonitorGain.gain.value, now);
+                activeMonitorGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
             }
             
-            setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
-            setCurrentTrackIndex(nextIndex);
-            
-            activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
-            isTransitioningRef.current = false;
-        }, fadeOutDuration * 1000);
+            const transitionEnd = () => {
+                if (activeAudio) activeAudio.pause();
+                
+                if (activeMonitorGain) {
+                    const targetVolume = isMicActive && duckingEnabled ? duckingVolume : volume;
+                    activeMonitorGain.gain.cancelScheduledValues(context.currentTime);
+                    activeMonitorGain.gain.setValueAtTime(targetVolume, context.currentTime);
+                }
+                
+                setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
+                setCurrentTrackIndex(nextIndex);
+                
+                activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
+                // FIX: Set the isTransitioningRef to false at the end of the transition.
+                isTransitioningRef.current = false;
+            };
+
+            if (transitionType === 'pausefade') {
+                 setTimeout(() => {
+                    if (inactiveAudio) inactiveAudio.play().catch(console.error);
+                    if (inactiveMonitorGain) {
+                        inactiveMonitorGain.gain.cancelScheduledValues(context.currentTime);
+                        inactiveMonitorGain.gain.setValueAtTime(0, context.currentTime);
+                        inactiveMonitorGain.gain.linearRampToValueAtTime(isMicActive && duckingEnabled ? duckingVolume : volume, context.currentTime + fadeSettings.fadeOut);
+                    }
+                    setTimeout(transitionEnd, fadeSettings.pauseDuration * 1000);
+                 }, fadeOutDuration * 1000);
+            } else { // crossfade
+                if (inactiveAudio) inactiveAudio.play().catch(console.error);
+                if (inactiveMonitorGain) {
+                    inactiveMonitorGain.gain.cancelScheduledValues(now);
+                    inactiveMonitorGain.gain.setValueAtTime(0, now);
+                    inactiveMonitorGain.gain.linearRampToValueAtTime(isMicActive && duckingEnabled ? duckingVolume : volume, now + fadeOutDuration);
+                }
+                setTimeout(transitionEnd, fadeOutDuration * 1000);
+            }
+        };
+        
+        if (fadeSettings.smartTransitions && currentTrack.outroType && nextTrack.introType) {
+            if (currentTrack.outroType === 'cold' && nextTrack.introType === 'impact') {
+                performTransition('hardcut');
+            } else if (currentTrack.outroType === 'soft' && nextTrack.introType === 'soft') {
+                performTransition('pausefade');
+            } else {
+                performTransition('crossfade');
+            }
+        } else {
+            performTransition('crossfade');
+        }
         
     }, [currentTime, isPlaying, currentTrack, currentTrackIndex, playlist, fadeSettings, volume, isMicActive, duckingEnabled, duckingVolume, handleNextTrack, repeatMode]);
 
@@ -1595,6 +1654,48 @@ export const App = () => {
         }
         return null;
     }, [isPlaying, duration, currentTime]);
+
+    const analyzeTrack = useCallback(async (file: File, path: string): Promise<{ introType: PlaylistItem['introType'], outroType: PlaylistItem['outroType'] }> => {
+        const cached = audioAnalysisCache.get(path);
+        if (cached) return cached;
+    
+        try {
+            const context = new OfflineAudioContext(1, 44100 * 1, 44100);
+            const arrayBuffer = await file.arrayBuffer();
+            const audioBuffer = await context.decodeAudioData(arrayBuffer.slice(0)); // copy buffer
+    
+            const duration = audioBuffer.duration;
+            const analysisSamples = Math.floor(fadeSettings.analysisDuration * audioBuffer.sampleRate);
+    
+            if (duration < fadeSettings.analysisDuration * 2) {
+                return { introType: 'normal', outroType: 'fade' };
+            }
+    
+            const data = audioBuffer.getChannelData(0);
+    
+            // Intro Analysis
+            const introData = data.subarray(0, analysisSamples);
+            let maxIntroAmp = 0;
+            for (let i = 0; i < introData.length; i++) maxIntroAmp = Math.max(maxIntroAmp, Math.abs(introData[i]));
+            const introType: PlaylistItem['introType'] = maxIntroAmp > 0.5 ? 'impact' : (maxIntroAmp < 0.1 ? 'soft' : 'normal');
+    
+            // Outro Analysis
+            const outroData = data.subarray(data.length - analysisSamples);
+            let avgOutroAmp = 0;
+            for (let i = 0; i < outroData.length; i++) avgOutroAmp += Math.abs(outroData[i]);
+            avgOutroAmp /= outroData.length;
+            const outroDBFS = 20 * Math.log10(avgOutroAmp + 1e-9); // Add epsilon to avoid log(0)
+            const outroType: PlaylistItem['outroType'] = outroDBFS < fadeSettings.silenceThreshold ? 'cold' : (outroDBFS < -25 ? 'soft' : 'fade');
+    
+            const result = { introType, outroType };
+            setAudioAnalysisCache(prev => new Map(prev).set(path, result));
+            return result;
+    
+        } catch (e) {
+            console.error("Audio analysis failed for", path, e);
+            return { introType: 'normal', outroType: 'fade' };
+        }
+    }, [fadeSettings.analysisDuration, fadeSettings.silenceThreshold, audioAnalysisCache]);
 
     const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, dropIndex: number) => {
         const path = dataTransfer.getData('application/x-roadic-node-path');
@@ -1608,7 +1709,7 @@ export const App = () => {
             ? flattenFolder(node).filter(f => f.type === 'file') 
             : [node];
     
-        const newItems = (await Promise.all(filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
+        const newItemsPromises = filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
             if (!fileNode.file) return null;
             const duration = await getAudioDuration(fileNode.file);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
@@ -1623,9 +1724,27 @@ export const App = () => {
                 artist: metadata.artist, album: metadata.album,
                 sourceFolderPath,
             };
-        }))).filter((i): i is PlaylistItem => i !== null);
-    
+        });
+
+        const newItems = (await Promise.all(newItemsPromises)).filter((i): i is PlaylistItem => i !== null);
         if (newItems.length === 0) return;
+        
+        // --- Smart Transition Analysis ---
+        newItems.forEach(item => {
+            if (item.type === 'music' && item.file) {
+                analyzeTrack(item.file, item.path).then(result => {
+                    setPlaylist(currentPlaylist => {
+                        const itemIndex = currentPlaylist.findIndex(p => p.id === item.id);
+                        if (itemIndex > -1) {
+                            const updatedPlaylist = [...currentPlaylist];
+                            updatedPlaylist[itemIndex] = { ...updatedPlaylist[itemIndex], ...result };
+                            return updatedPlaylist;
+                        }
+                        return currentPlaylist;
+                    });
+                });
+            }
+        });
     
         if (nodeType === 'folder') {
             const existingPlaylistArtists = new Set<string>();
@@ -1694,7 +1813,7 @@ export const App = () => {
     
             setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
         }
-    }, [playlist, libraryTree, resolvePlaylistItemType]);
+    }, [playlist, libraryTree, resolvePlaylistItemType, analyzeTrack]);
     
     const handleClearPlaylist = () => {
         setConfirmation({
@@ -2224,38 +2343,39 @@ export const App = () => {
                     throw new Error("Playlist file is not a valid JSON array.");
                 }
                 
-                const newPlaylistItems = (await Promise.all(
-                    (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
-                        const node = findNodeByPath(item.path, libraryTree);
-                        const resolvedType = resolvePlaylistItemType(item, node);
-                        if (node && node.file) {
-                             const duration = await getAudioDuration(node.file);
-                             const metadata = extractMetadataFromPath(node.path, node.name);
-                             return {
-                                id: `${node.path}-${Date.now()}-${Math.random()}`,
-                                name: item.name || node.name,
-                                duration,
-                                formattedDuration: formatDuration(duration),
-                                file: node.file,
-                                path: node.path,
-                                type: resolvedType,
-                                isOffline: node.isOffline,
-                                artist: metadata.artist,
-                                album: metadata.album,
-                             };
-                        }
-                        return {
-                            id: `${item.path}-${Date.now()}-${Math.random()}`,
-                            name: item.name || item.path.split('/').pop() || 'Arquivo não encontrado',
-                            duration: 0,
-                            formattedDuration: '00:00',
-                            file: undefined,
-                            path: item.path,
+                const newPlaylistItemsPromises = (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
+                    const node = findNodeByPath(item.path, libraryTree);
+                    const resolvedType = resolvePlaylistItemType(item, node);
+                    if (node && node.file) {
+                         const duration = await getAudioDuration(node.file);
+                         const metadata = extractMetadataFromPath(node.path, node.name);
+                         const analysisResult = await analyzeTrack(node.file, node.path);
+                         return {
+                            id: `${node.path}-${Date.now()}-${Math.random()}`,
+                            name: item.name || node.name,
+                            duration,
+                            formattedDuration: formatDuration(duration),
+                            file: node.file,
+                            path: node.path,
                             type: resolvedType,
-                            isOffline: true,
-                        };
-                    })
-                )).filter(Boolean) as PlaylistItem[];
+                            isOffline: node.isOffline,
+                            artist: metadata.artist,
+                            album: metadata.album,
+                            ...analysisResult
+                         };
+                    }
+                    return {
+                        id: `${item.path}-${Date.now()}-${Math.random()}`,
+                        name: item.name || item.path.split('/').pop() || 'Arquivo não encontrado',
+                        duration: 0,
+                        formattedDuration: '00:00',
+                        file: undefined,
+                        path: item.path,
+                        type: resolvedType,
+                        isOffline: true,
+                    };
+                });
+                const newPlaylistItems = (await Promise.all(newPlaylistItemsPromises)).filter(Boolean) as PlaylistItem[];
 
                 setPlaylist(newPlaylistItems);
                 handleStop();

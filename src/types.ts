@@ -78,6 +78,9 @@ export interface PlaylistItem {
     script?: string;
     // For Commercial Contracts
     contractId?: string;
+    // For Smart Transitions
+    outroType?: 'fade' | 'cold' | 'soft';
+    introType?: 'impact' | 'soft' | 'normal';
 }
 
 // --- CARTWALL TYPES ---
@@ -216,6 +219,11 @@ export interface FadeSettings {
     overlap: number; // seconds
     fadeOut: number; // seconds
     minDuration: number; // seconds
+    // Smart Transitions
+    smartTransitions: boolean;
+    analysisDuration: number;
+    silenceThreshold: number; // in dBFS
+    pauseDuration: number;
 }
 
 // --- DSP TYPES ---
