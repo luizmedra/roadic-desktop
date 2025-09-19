@@ -2,7 +2,7 @@
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
 import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent } from './types';
-import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, checkRepetitionRules, getTitleFromFileName, getArtistsFromString } from './utils';
+import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, getTitleFromFileName, getArtistsFromString, getLocalDateString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
 
@@ -706,7 +706,7 @@ export const App = () => {
         const shouldRemoveFinishedTrack = finishedTrack?.transient === true || finishedTrack?.isSnippet === true;
         
         const futurePlaylist = shouldRemoveFinishedTrack 
-            ? playlist.filter(p => p.id !== finishedTrack.id)
+            ? playlist.filter(p => p.id !== finishedTrack.id) 
             : playlist;
     
         const searchStartIndex = shouldRemoveFinishedTrack
@@ -914,6 +914,33 @@ export const App = () => {
         return teaserItems;
     }, [libraryTree]);
 
+    const findCategoryForPath = useCallback((path: string): string | null => {
+        const normalizedPath = normPath(path);
+        for (const [category, rootNodes] of Object.entries(libraryTree)) {
+            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
+            for (const rootNode of nodesToCheck) {
+                if (normalizedPath.startsWith(normPath(rootNode.path))) {
+                    return category;
+                }
+            }
+        }
+        return null;
+    }, [libraryTree]);
+
+    // FIX: Aprimora a função de resolução de tipo para priorizar a categoria da biblioteca,
+    // garantindo que a classificação seja sempre precisa, independentemente do que está salvo
+    // em um arquivo de playlist antigo.
+    const resolvePlaylistItemType = useCallback((_pItem: { type?: string }, node: FileNode | null): PlaylistItem['type'] => {
+        // 1. A categoria na biblioteca é a fonte da verdade.
+        if (node) {
+            const category = findCategoryForPath(node.path);
+            if (category === 'Spots Comerciais') return 'commercial';
+            if (category && VIGNETTE_CATEGORIES.includes(category)) return 'vignette';
+        }
+        // 2. O padrão é 'music'.
+        return 'music';
+    }, [findCategoryForPath]);
+
     const resolvePlaceholderAtIndex = useCallback(async (placeholderIndex: number): Promise<boolean> => {
         const placeholder = playlist[placeholderIndex];
         if (!placeholder || (placeholder.type !== 'event_placeholder' && placeholder.type !== 'bloco_comercial_placeholder') || placeholder.isResolving) {
@@ -924,19 +951,6 @@ export const App = () => {
             setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
             return false;
         }
-
-        const findCategoryForPath = (path: string): string | null => {
-            const normalizedPath = normPath(path);
-            for (const [category, rootNodes] of Object.entries(libraryTree)) {
-                const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
-                for (const rootNode of nodesToCheck) {
-                    if (normalizedPath.startsWith(normPath(rootNode.path))) {
-                        return category;
-                    }
-                }
-            }
-            return null;
-        };
 
         setPlaylist(p => p.map((item, idx) => idx === placeholderIndex ? { ...item, isResolving: true } : item));
 
@@ -1021,20 +1035,8 @@ export const App = () => {
                 const resolvedItems = await Promise.all(
                     (parsedContent as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (pItem) => {
                         const node = findNodeByPath(pItem.path, libraryTree);
-                        
-                        let itemType: 'music' | 'vignette' | 'commercial' = 'music'; // Default
-                        if (node) {
-                            const category = findCategoryForPath(node.path);
-                            if (category === 'Spots Comerciais') {
-                                itemType = 'commercial';
-                            } else if (category && VIGNETTE_CATEGORIES.includes(category)) {
-                                itemType = 'vignette';
-                            } else {
-                                itemType = pItem.type || (category === 'Músicas' ? 'music' : 'vignette');
-                            }
-                        } else {
-                            itemType = pItem.type || 'music'; // Fallback for offline files
-                        }
+                        // FIX: Utiliza a função central e corrigida para garantir o tipo correto.
+                        const itemType = resolvePlaylistItemType(pItem, node);
 
                         if (node && node.file) {
                             const duration = await getAudioDuration(node.file);
@@ -1056,19 +1058,34 @@ export const App = () => {
             } catch (e) { console.error("Error resolving playlist event:", e); }
         } else if (schedulerEvent.action === 'bloco_comercial_inteligente') {
             const now = new Date();
-            const currentDay = now.getDay();
-            const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const todayStr = getLocalDateString(now);
+            const timeStr = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+            const dayOfWeek = now.getDay();
             const eventData = schedulerEvent as BlocoComercialInteligenteEvent;
 
-            const activeContracts = commercialContracts.filter(c => 
-                c.enabled &&
-                c.startDate <= now.toISOString().split('T')[0] &&
-                c.endDate >= now.toISOString().split('T')[0] &&
-                c.startTime <= currentTime &&
-                c.endTime > currentTime &&
-                c.days.includes(currentDay) &&
-                c.currentInsertions < c.totalInsertions
-            );
+            const activeContracts = commercialContracts.filter(c => {
+                if (!c.enabled || c.currentInsertions >= c.totalInsertions) return false;
+                
+                // Verificação de data: o contrato deve estar ativo hoje.
+                if (c.startDate > todayStr || c.endDate < todayStr) return false;
+
+                const isOvernight = c.startTime >= c.endTime;
+
+                if (isOvernight) {
+                    // Caso 1: Parte noturna do dia (ex: hoje às 23:50 para um contrato 23:00-02:00)
+                    // Verifica se o dia de hoje está na programação E se a hora atual é depois da hora de início.
+                    const inEveningPortion = c.days.includes(dayOfWeek) && timeStr >= c.startTime;
+
+                    // Caso 2: Parte da manhã do dia seguinte (ex: hoje às 01:30 para um contrato 23:00-02:00)
+                    // Verifica se o dia ANTERIOR estava na programação E se a hora atual é antes da hora de término.
+                    const yesterday = (dayOfWeek - 1 + 7) % 7;
+                    const inMorningPortion = c.days.includes(yesterday) && timeStr < c.endTime;
+                    
+                    return inEveningPortion || inMorningPortion;
+                } else { // Contrato no mesmo dia (ex: 09:00-18:00)
+                    return c.days.includes(dayOfWeek) && timeStr >= c.startTime && timeStr < c.endTime;
+                }
+            });
             
             const spotsToInsert: CommercialContract[] = [];
             let availableSpots = [...activeContracts];
@@ -1131,7 +1148,7 @@ export const App = () => {
         });
 
         return true;
-    }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil]);
+    }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil, resolvePlaylistItemType]);
     
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -1141,9 +1158,22 @@ export const App = () => {
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
 
             if (currentTrack.duration > 0) {
+                // FIX: Revalida o tipo do áudio no momento do log para garantir precisão máxima.
+                const trackNode = findNodeByPath(currentTrack.path, libraryTree);
+                const itemType = currentTrack.isStream 
+                    ? 'stream' 
+                    : resolvePlaylistItemType(currentTrack, trackNode);
+
+                // FIX: Map PlaylistItem type to PlaybackLogEntry type to fix type mismatch.
+                // Placeholders are logged as 'other'.
+                const logType: PlaybackLogEntry['type'] = 
+                    (itemType === 'event_placeholder' || itemType === 'bloco_comercial_placeholder') 
+                    ? 'other' 
+                    : itemType;
+
                 await db.addLogEntry({
                     source: 'Playlist',
-                    type: currentTrack.isStream ? 'stream' : (currentTrack.type === 'commercial' ? 'commercial' : (currentTrack.type === 'vignette' ? 'vignette' : 'music')),
+                    type: logType,
                     name: currentTrack.name,
                     path: currentTrack.path,
                     artist: currentTrack.artist || null,
@@ -1219,7 +1249,7 @@ export const App = () => {
         };
     
         runPlayback();
-    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext]);
+    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, libraryTree, resolvePlaylistItemType]);
 
     const handlePlayerError = (e: React.SyntheticEvent<HTMLAudioElement>) => {
         const error = e.currentTarget.error;
@@ -1566,129 +1596,105 @@ export const App = () => {
         return null;
     }, [isPlaying, duration, currentTime]);
 
-    // FIX: Define the scanForDuplicatesAndPrompt function to handle duplicate tracks when adding a folder.
-    const scanForDuplicatesAndPrompt = useCallback((originalPlaylist: PlaylistItem[], newItems: PlaylistItem[]) => {
-        const originalPaths = new Set(originalPlaylist.map(item => normPath(item.path)));
-        const duplicatesInNewItems = newItems.filter(newItem => originalPaths.has(normPath(newItem.path)));
-
-        if (duplicatesInNewItems.length === 0) {
-            return;
-        }
-
-        const newItemsIdsToMark = new Set(duplicatesInNewItems.map(item => item.id));
-
-        const updatePlaylistWithDuplicates = () => {
-            setPlaylist(currentPlaylist => {
-                return currentPlaylist.map(item => {
-                    if (newItemsIdsToMark.has(item.id)) {
-                        return { ...item, isDuplicate: true };
-                    }
-                    return item;
-                });
-            });
-        };
-
-        if (repetitionRules.enabled) {
-            // If rules are on, just mark them automatically without a prompt.
-            updatePlaylistWithDuplicates();
-            setConfirmation({
-                title: "Áudios Duplicados Encontrados",
-                message: `Foram encontrados ${duplicatesInNewItems.length} áudio(s) duplicados. Como as regras de repetição estão ativas, eles foram marcados como "já executados" para evitar repetições.`,
-                isAlert: true,
-                onConfirm: () => setConfirmation(null),
-            });
-        } else {
-            // If rules are off, ask the user.
-            setConfirmation({
-                title: "Áudios Duplicados Encontrados",
-                message: `Você adicionou uma pasta que contém ${duplicatesInNewItems.length} áudio(s) que já existem na playlist. Deseja marcá-los como "executados" para evitar repetição?`,
-                confirmText: "Sim, Marcar",
-                cancelText: "Não, Manter Todos",
-                onConfirm: () => {
-                    updatePlaylistWithDuplicates();
-                    setConfirmation(null);
-                },
-                onCancel: () => {
-                    setConfirmation(null); // Do nothing, keep them as playable.
-                },
-            });
-        }
-    }, [repetitionRules.enabled, setConfirmation, setPlaylist]);
-
-    const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, index: number) => {
+    const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, dropIndex: number) => {
         const path = dataTransfer.getData('application/x-roadic-node-path');
         const nodeType = dataTransfer.getData('application/x-roadic-node-type');
-        const category = dataTransfer.getData('application/x-roadic-src-category');
         if (!path) return;
-        
+    
         const node = findNodeByPath(path, libraryTree);
         if (!node) return;
-
-        let filesToAdd: FileNode[] = [];
-        if (node.type === 'folder') {
-            filesToAdd = flattenFolder(node).filter(f => f.type === 'file');
-        } else {
-            filesToAdd = [node];
-        }
-        
-        const itemType = VIGNETTE_CATEGORIES.includes(category) ? 'vignette' : 'music';
-
-        const newItemsPromises = filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
+    
+        const filesToAdd: FileNode[] = node.type === 'folder' 
+            ? flattenFolder(node).filter(f => f.type === 'file') 
+            : [node];
+    
+        const newItems = (await Promise.all(filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
             if (!fileNode.file) return null;
             const duration = await getAudioDuration(fileNode.file);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
-            const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : fileNode.name;
+            const itemType = resolvePlaylistItemType({ type: undefined }, fileNode);
+            const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : itemType === 'commercial' ? `[COMERCIAL] ${fileNode.name}` : fileNode.name;
             const sourceFolderPath = fileNode.path.includes('/') ? fileNode.path.substring(0, fileNode.path.lastIndexOf('/')) : fileNode.path;
-            
-            let finalItemType: 'music' | 'vignette' | 'commercial' = itemType;
-            if (category === 'Spots Comerciais') {
-                finalItemType = 'commercial';
-            }
-
+    
             return {
                 id: `${fileNode.path}-${Date.now()}-${Math.random()}`, name, duration,
                 formattedDuration: formatDuration(duration),
-                file: fileNode.file, path: fileNode.path, type: finalItemType,
+                file: fileNode.file, path: fileNode.path, type: itemType,
                 artist: metadata.artist, album: metadata.album,
                 sourceFolderPath,
             };
-        });
-
-        const newItems = (await Promise.all(newItemsPromises)).filter((i): i is PlaylistItem => i !== null);
-
+        }))).filter((i): i is PlaylistItem => i !== null);
+    
         if (newItems.length === 0) return;
+    
+        if (nodeType === 'folder') {
+            const existingPlaylistArtists = new Set<string>();
+            playlist.forEach(item => {
+                if (item.type === 'music' && item.artist) {
+                    getArtistsFromString(item.artist).forEach(artist => existingPlaylistArtists.add(artist.toLowerCase().trim()));
+                }
+            });
 
-        if (nodeType === 'file') {
+            const artistsInThisDrop = new Set<string>();
+            const duplicateArtistItems: PlaylistItem[] = [];
+
+            for (const newItem of newItems) {
+                if (newItem.type === 'music' && newItem.artist) {
+                    const currentItemArtists = getArtistsFromString(newItem.artist).map(a => a.toLowerCase().trim());
+                    const isDuplicate = currentItemArtists.some(artist => 
+                        existingPlaylistArtists.has(artist) || artistsInThisDrop.has(artist)
+                    );
+
+                    if (isDuplicate) {
+                        duplicateArtistItems.push(newItem);
+                    }
+                    currentItemArtists.forEach(artist => artistsInThisDrop.add(artist));
+                }
+            }
+
+            if (duplicateArtistItems.length > 0) {
+                const duplicateIds = new Set(duplicateArtistItems.map(t => t.id));
+                setConfirmation({
+                    title: "Artistas Repetidos Encontrados",
+                    message: `Foram encontrados ${duplicateArtistItems.length} áudios com artistas que já existem na playlist ou na pasta adicionada. Deseja marcá-los para serem pulados automaticamente?`,
+                    confirmText: "Sim, marcar",
+                    cancelText: "Não, manter",
+                    onConfirm: () => {
+                        const itemsToInsert = newItems.map(item => 
+                            duplicateIds.has(item.id) ? { ...item, isDuplicate: true } : item
+                        );
+                        setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...itemsToInsert); return newP; });
+                        setConfirmation(null);
+                    },
+                    onCancel: () => {
+                        setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
+                        setConfirmation(null);
+                    },
+                });
+                return;
+            }
+            
+            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
+
+        } else {
             const item = newItems[0];
             const doesPathExist = playlist.some(pItem => normPath(pItem.path) === normPath(item.path));
             if (doesPathExist) {
                 setConfirmation({
                     title: "Áudio Duplicado",
                     message: `O áudio "${item.name}" já existe na playlist. Deseja inserir mesmo assim?`,
-                    confirmText: "Confirmar",
-                    cancelText: "Cancelar",
                     onConfirm: () => {
-                        setPlaylist(p => { const newP = [...p]; newP.splice(index, 0, item); return newP; });
+                        setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
                         setConfirmation(null);
                     },
                     onCancel: () => setConfirmation(null)
                 });
                 return;
             }
+    
+            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
         }
-        
-        const originalPlaylistState = [...playlist];
-        setPlaylist(p => {
-            const newPlaylist = [...p];
-            newPlaylist.splice(index, 0, ...newItems);
-            return newPlaylist;
-        });
-        
-        if (nodeType === 'folder') {
-            setTimeout(() => scanForDuplicatesAndPrompt(originalPlaylistState, newItems), 0);
-        }
-        
-    }, [libraryTree, playlist, scanForDuplicatesAndPrompt]);
+    }, [playlist, libraryTree, resolvePlaylistItemType]);
     
     const handleClearPlaylist = () => {
         setConfirmation({
@@ -2221,6 +2227,7 @@ export const App = () => {
                 const newPlaylistItems = (await Promise.all(
                     (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
                         const node = findNodeByPath(item.path, libraryTree);
+                        const resolvedType = resolvePlaylistItemType(item, node);
                         if (node && node.file) {
                              const duration = await getAudioDuration(node.file);
                              const metadata = extractMetadataFromPath(node.path, node.name);
@@ -2231,7 +2238,7 @@ export const App = () => {
                                 formattedDuration: formatDuration(duration),
                                 file: node.file,
                                 path: node.path,
-                                type: item.type || 'music',
+                                type: resolvedType,
                                 isOffline: node.isOffline,
                                 artist: metadata.artist,
                                 album: metadata.album,
@@ -2244,7 +2251,7 @@ export const App = () => {
                             formattedDuration: '00:00',
                             file: undefined,
                             path: item.path,
-                            type: item.type || 'music',
+                            type: resolvedType,
                             isOffline: true,
                         };
                     })
@@ -2293,19 +2300,6 @@ export const App = () => {
             confirmButtonClass: 'btn-confirm-delete'
         });
     };
-
-    const findCategoryForPath = (path: string): string | null => {
-        const normalizedPath = normPath(path);
-        for (const [category, rootNodes] of Object.entries(libraryTree)) {
-            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
-            for (const rootNode of nodesToCheck) {
-                if (normalizedPath.startsWith(normPath(rootNode.path))) {
-                    return category;
-                }
-            }
-        }
-        return null;
-    }
 
     const handlePadClick = (padNum: number) => {
         ensureAudioContext();

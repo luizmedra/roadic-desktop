@@ -119,7 +119,9 @@ export const ReportsModal = ({
             } else if (reportType === 'topCommercials') {
                 const commercialMap = new Map<string, CommercialReportItem>();
                 fetchedLogs.forEach(log => {
-                    if (log.type === 'commercial' || log.type === 'cartwall') {
+                    // FIX: Filter only for 'commercial' type to create the "Spots Mais Tocados" report,
+                    // excluding cartwall items which might be vignettes or jingles.
+                    if (log.type === 'commercial') {
                         const key = log.path;
                         if (!commercialMap.has(key)) {
                             commercialMap.set(key, { name: log.name, path: log.path, count: 0 });
