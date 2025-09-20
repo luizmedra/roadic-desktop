@@ -1687,6 +1687,7 @@ button:disabled, input:disabled, select:disabled {
     flex-grow: 1; /* Allow body to take up space */
     overflow-y: auto; /* Enable scrolling ONLY on the body */
     min-height: 0; /* Flexbox safety for overflow */
+    padding-right: 8px; /* Space for scrollbar */
 }
 .form-group { display: flex; flex-direction: column; gap: 8px; }
 .form-group label { font-weight: 500; color: var(--text-secondary); }

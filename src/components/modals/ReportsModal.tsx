@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useCallback } from 'react';
 import { CommercialContract, PlaybackLogEntry, ReportType } from '../../types';
 import * as db from '../../db';
@@ -105,7 +106,18 @@ export const ReportsModal = ({
             } else if (reportType === 'topTracks') {
                 const trackMap = new Map<string, TrackReportItem>();
                 fetchedLogs.forEach(log => {
-                    if (log.type === 'music') {
+                    // A true song should have type 'music'.
+                    // We also filter out special items which might have been logged as 'music'
+                    // either due to past logic or miscategorization. These are identified by name prefixes.
+                    const isSpecialItemByName = 
+                        log.name.startsWith('[COMERCIAL]') ||
+                        log.name.startsWith('[VINHETA]') ||
+                        log.name.startsWith('[TEASER]') ||
+                        log.name.startsWith('[HORA') ||
+                        log.name.startsWith('[TEMP') ||
+                        log.name.startsWith('[STREAM]');
+
+                    if (log.type === 'music' && !isSpecialItemByName) {
                         const key = log.path;
                         if (!trackMap.has(key)) {
                             trackMap.set(key, { name: log.name, artist: log.artist, path: log.path, count: 0 });
