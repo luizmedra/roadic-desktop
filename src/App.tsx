@@ -660,32 +660,39 @@ export const App = () => {
         setIsDucking(isMicActive || isAnyCartPadPlaying);
     }, [isMicActive, isAnyCartPadPlaying]);
 
+    // EFEITO PARA CONTROLE SUAVE DE VOLUME (DUCKING)
     useEffect(() => {
-        // Se uma transição (fade) estiver em andamento, a lógica de transição
-        // é responsável pelos ganhos. Este efeito não deve interferir para evitar conflitos.
         if (isTransitioningRef.current) return;
-    
+
+        const DUCK_FADE_DOWN_DURATION = 0.8; // seconds
+        const DUCK_FADE_UP_DURATION = 1.2;   // seconds
+
+        const context = audioContextRef.current;
+        if (!context) return;
+
+        const now = context.currentTime;
         const gainA = monitorPlayerGainNodeRefA.current;
         const gainB = monitorPlayerGainNodeRefB.current;
         const gainVoz = monitorVozBrasilGainNodeRef.current;
         const gainCartwall = monitorCartwallGainNodeRef.current;
-        
-        const targetPlayerVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-    
-        const context = audioContextRef.current;
-        const now = context?.currentTime || 0;
-    
-        // A transição pode ter deixado os ganhos em um estado de rampa.
-        // Garantimos que o valor seja definido explicitamente aqui quando não há transição,
-        // cancelando quaisquer rampas pendentes.
-        if (gainA) {
-            gainA.gain.cancelScheduledValues(now);
-            gainA.gain.value = targetPlayerVolume;
+
+        const applyRamp = (gainNode: GainNode | null, targetVolume: number, duration: number) => {
+            if (gainNode) {
+                gainNode.gain.cancelScheduledValues(now);
+                gainNode.gain.setValueAtTime(gainNode.gain.value, now); // Start from current value
+                gainNode.gain.linearRampToValueAtTime(targetVolume, now + duration);
+            }
+        };
+
+        if (isDucking && duckingEnabled) {
+            applyRamp(gainA, duckingVolume, DUCK_FADE_DOWN_DURATION);
+            applyRamp(gainB, duckingVolume, DUCK_FADE_DOWN_DURATION);
+        } else {
+            applyRamp(gainA, volume, DUCK_FADE_UP_DURATION);
+            applyRamp(gainB, volume, DUCK_FADE_UP_DURATION);
         }
-        if (gainB) {
-            gainB.gain.cancelScheduledValues(now);
-            gainB.gain.value = targetPlayerVolume;
-        }
+
+        // Cartwall e Voz do Brasil não são afetados pelo ducking, apenas pelo volume principal
         if (gainVoz) {
             gainVoz.gain.cancelScheduledValues(now);
             gainVoz.gain.value = volume;
@@ -1223,6 +1230,7 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
+// FIX: The 'config' variable was not defined. It should be 'teaserConfig'.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -3025,6 +3033,7 @@ export const App = () => {
                 onGeminiApiKeyUpdate={setGeminiApiKey}
                 exchangeRateApiKey={exchangeRateApiKey}
                 onExchangeRateApiKeyUpdate={setExchangeRateApiKey}
+// FIX: The prop was receiving the state setter instead of the state value.
                 rssFeedUrl={rssFeedUrl}
                 onRssFeedUrlUpdate={setRssFeedUrl}
                 setConfirmation={setConfirmation}
