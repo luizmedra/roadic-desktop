@@ -1046,6 +1046,28 @@ export const App = () => {
         return null;
     }, [libraryTree]);
 
+    // *** ALTERAÇÃO PARA O RELATÓRIO DE GÊNERO ***
+    const findSubcategoryForPath = useCallback((path: string): string | undefined => {
+        const musicCategory = libraryTree['Músicas'];
+        if (!musicCategory || Array.isArray(musicCategory)) {
+            return undefined; // A categoria 'Músicas' não existe ou está no formato antigo
+        }
+        
+        const normalizedPath = normPath(path);
+        
+        // Itera sobre as subcategorias (gêneros)
+        for (const [subcategory, rootNodes] of Object.entries(musicCategory)) {
+            // Itera sobre as pastas raiz dentro de cada subcategoria
+            for (const rootNode of rootNodes) {
+                if (normalizedPath.startsWith(normPath(rootNode.path))) {
+                    return subcategory; // Encontrou a subcategoria correspondente
+                }
+            }
+        }
+        
+        return undefined; // Não encontrou
+    }, [libraryTree]);
+
     const resolvePlaylistItemType = useCallback((node: FileNode | null): PlaylistItem['type'] => {
         if (node) {
             const metadata = extractMetadataFromPath(node.path, node.name);
@@ -1283,6 +1305,7 @@ export const App = () => {
                 }
                 
                 const category = findCategoryForPath(currentTrack.path);
+                const genre = logType === 'music' ? findSubcategoryForPath(currentTrack.path) : undefined;
                 
                 await db.addLogEntry({
                     source: 'Playlist',
@@ -1292,6 +1315,7 @@ export const App = () => {
                     artist: logType === 'music' ? (currentTrack.artist || null) : null,
                     duration: currentTrack.duration,
                     category: category || undefined,
+                    genre: genre, // *** ALTERAÇÃO PARA O RELATÓRIO DE GÊNERO ***
                 });
             }
     
@@ -1362,7 +1386,7 @@ export const App = () => {
         };
     
         runPlayback();
-    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath]);
+    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
 
     // Efeito para Transições Automáticas (Crossfade e Silêncio)
     useEffect(() => {

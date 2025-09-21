@@ -19,6 +19,12 @@ interface CommercialReportItem {
     count: number;
     path: string;
 }
+interface GenreArtistReportItem {
+    genre: string;
+    totalPlays: number;
+    artists: { artist: string, count: number }[];
+}
+
 
 const getLocalDateString = (date: Date): string => {
     const year = date.getFullYear();
@@ -157,6 +163,29 @@ export const ReportsModal = ({
                 const sortedCommercials: CommercialReportItem[] = Array.from(commercialMap.values())
                     .sort((a, b) => b.count - a.count);
                 setReportData(sortedCommercials);
+            } else if (reportType === 'genreArtistRotation') {
+                const genreMap = new Map<string, Map<string, number>>();
+                fetchedLogs.forEach(log => {
+                    if (isValidMusic(log) && log.genre && log.artist) {
+                        const genre = log.genre;
+                        const artists = log.artist.split(/[\/,&]/).map(a => a.trim()).filter(Boolean);
+                        if (!genreMap.has(genre)) {
+                            genreMap.set(genre, new Map<string, number>());
+                        }
+                        const artistMap = genreMap.get(genre)!;
+                        artists.forEach(artist => {
+                            artistMap.set(artist, (artistMap.get(artist) || 0) + 1);
+                        });
+                    }
+                });
+                const processedData: GenreArtistReportItem[] = Array.from(genreMap.entries()).map(([genre, artistMap]) => {
+                    const artists = Array.from(artistMap.entries())
+                        .map(([artist, count]) => ({ artist, count }))
+                        .sort((a, b) => b.count - a.count);
+                    const totalPlays = artists.reduce((sum, artist) => sum + artist.count, 0);
+                    return { genre, totalPlays, artists };
+                }).sort((a, b) => b.totalPlays - a.totalPlays);
+                setReportData(processedData);
             } else {
                 setReportData(fetchedLogs.sort((a, b) => b.timestamp - a.timestamp));
             }
@@ -228,6 +257,18 @@ export const ReportsModal = ({
             ]);
             const spotName = uniqueSpots.find(s => s.path === selectedSpotPath)?.name || 'spot';
             filename = `comprovacao_${spotName.replace(/[^a-z0-9]/gi, '_')}_${startDate}_${endDate}.csv`;
+        } else if (reportType === 'genreArtistRotation') {
+            headers = ['Gênero', 'Total no Gênero', 'Artista', 'Execuções do Artista'];
+            const reportDataTyped = reportData as GenreArtistReportItem[];
+            rows = reportDataTyped.flatMap(genreItem => 
+                genreItem.artists.map(artistItem => [
+                    escapeCsv(genreItem.genre),
+                    genreItem.totalPlays,
+                    escapeCsv(artistItem.artist),
+                    artistItem.count
+                ])
+            );
+            filename = `rotacao_genero_artista_${startDate}_${endDate}.csv`;
         }
 
         if (headers.length === 0) return;
@@ -306,6 +347,34 @@ export const ReportsModal = ({
                         </tbody>
                     </table>
                 );
+            case 'genreArtistRotation':
+                const reportDataTyped = reportData as GenreArtistReportItem[];
+                return (
+                    <table className="reports-table">
+                        <thead>
+                            <tr>
+                                <th>Gênero (Total)</th>
+                                <th>Artista</th>
+                                <th>Execuções</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {reportDataTyped.flatMap(genreItem => 
+                                genreItem.artists.map((artistItem, artistIndex) => (
+                                    <tr key={`${genreItem.genre}-${artistItem.artist}`}>
+                                        {artistIndex === 0 && (
+                                            <td rowSpan={genreItem.artists.length} style={{ verticalAlign: 'top', fontWeight: 'bold' }}>
+                                                {genreItem.genre} ({genreItem.totalPlays})
+                                            </td>
+                                        )}
+                                        <td>{artistItem.artist}</td>
+                                        <td>{artistItem.count}</td>
+                                    </tr>
+                                ))
+                            )}
+                        </tbody>
+                    </table>
+                );
             case 'fullLog':
                 return (
                     <table className="reports-table">
@@ -336,12 +405,19 @@ export const ReportsModal = ({
                         reportType === 'topArtists' ? 'Relatório de Artistas Mais Tocados' :
                         reportType === 'topTracks' ? 'Relatório de Músicas Mais Tocadas' :
                         reportType === 'topCommercials' ? 'Relatório de Spots Mais Tocados' :
+                        reportType === 'genreArtistRotation' ? 'Relatório de Rotação de Gêneros e Artistas' :
                         'Log de Reprodução Completo'
                     }</h2>
                     {reportType === 'proofOfPerformance' && selectedSpotPath && (
                         <>
                             <p><strong>Spot:</strong> {uniqueSpots.find(s => s.path === selectedSpotPath)?.name}</p>
                             <p><strong>Total de Inserções:</strong> {reportData.length}</p>
+                        </>
+                    )}
+                    {reportType === 'genreArtistRotation' && (
+                        <>
+                            <p><strong>Total de Gêneros:</strong> {reportData.length}</p>
+                            <p><strong>Total de Artistas Únicos:</strong> {(reportData as GenreArtistReportItem[]).reduce((sum, genre) => sum + genre.artists.length, 0)}</p>
                         </>
                     )}
                     <p><strong>Período:</strong> {startDate.split('-').reverse().join('/')} a {endDate.split('-').reverse().join('/')}</p>
@@ -366,6 +442,7 @@ export const ReportsModal = ({
                             }}>
                                 <option value="topTracks">Músicas Mais Tocadas</option>
                                 <option value="topArtists">Artistas Mais Tocados</option>
+                                <option value="genreArtistRotation">Rotação de Gêneros/Artistas</option>
                                 <option value="topCommercials">Spots Mais Tocados</option>
                                 <option value="proofOfPerformance">Comprovação (Spots)</option>
                                 <option value="fullLog">Log de Reprodução Completo</option>

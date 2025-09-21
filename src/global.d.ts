@@ -70,13 +70,20 @@ declare global {
         recursive?: boolean;
     }
 
+    // Interface para o objeto Electron exposto pelo preload.js
+    interface ElectronApi {
+      startStreaming: (config: any) => void;
+      stopStreaming: () => void;
+      sendStreamData: (data: Uint8Array) => void;
+      onStreamingStatus: (callback: (status: { status: string, message: string }) => void) => void;
+      removeAllListeners: (channel: string) => void;
+    }
+
     interface Window {
         showSaveFilePicker(options?: FilePickerOptions): Promise<FileSystemFileHandle>;
         showDirectoryPicker(options?: object): Promise<FileSystemDirectoryHandle>;
+        electron: ElectronApi; // Adiciona a API do Electron à window
     }
-
-    // FIX: Define lamejs as a global variable for TypeScript. This ensures it's available app-wide.
-    var lamejs: any;
 }
 
 // This export statement makes the file a module.

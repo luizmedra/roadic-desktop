@@ -1,235 +1,79 @@
-/**
- * AudioWorkletProcessor que:
- *  - Capta o áudio de entrada
- *  - Faz downmix para mono
- *  - Reamostra (se necessário) para 44.1 kHz
- *  - Agrega e envia blocos PCM (Float32) para o main thread via port.postMessage
- *
- * O encode (ex.: LAME) deve ocorrer no main thread/renderer,
- * recebendo as mensagens deste Worklet (type: 'pcm').
- *
- * Mensagens aceitas via port:
- *  - { type: 'config', sampleRateTarget?: number, meterIntervalMs?: number, gain?: number }
- *  - { type: 'flush' }  -> força o envio do que estiver no buffer e manda {type:'end'}
- */
+// public/encoder-processor.js
 
-class PcmStreamerProcessor extends AudioWorkletProcessor {
-  static get parameterDescriptors() {
-    return [];
-  }
-
-  constructor() {
-    super();
-
-    // Config padrão
-    this.sampleRateIn = sampleRate;            // sampleRate do AudioContext
-    this.sampleRateTarget = 44100;             // alvo para encoder MP3
-    this.gain = 1.0;                           // ganho aplicado (pré-encode)
-    this.blockFramesTarget = 1152;             // tamanho típico de frame para MP3 (bom para agregação)
-    this.meterIntervalMs = 200;                // envia RMS/peak a cada n ms
-
-    // Buffer de reamostragem/saída
-    this._resampleFrac = 0;                    // fase fracionária do resampler
-    this._resampleRatio = this.sampleRateIn / this.sampleRateTarget;
-    this._accum = [];                          // acumula blocos já reamostrados
-    this._accumLength = 0;
-
-    // Metrônomo do meter
-    this._lastMeterTime = currentTime;
-
-    // Handlers de mensagens vindas do main thread
-    this.port.onmessage = (evt) => {
-      const msg = evt.data || {};
-      if (msg.type === 'config') {
-        if (typeof msg.sampleRateTarget === 'number' && msg.sampleRateTarget > 0) {
-          this.sampleRateTarget = msg.sampleRateTarget | 0;
-          this._resampleRatio = this.sampleRateIn / this.sampleRateTarget;
-          this._resampleFrac = 0;
-        }
-        if (typeof msg.meterIntervalMs === 'number' && msg.meterIntervalMs >= 50) {
-          this.meterIntervalMs = msg.meterIntervalMs | 0;
-        }
-        if (typeof msg.gain === 'number') {
-          this.gain = +msg.gain;
-        }
-      } else if (msg.type === 'flush') {
-        this._flushAll();
-        this.port.postMessage({ type: 'end' });
-      }
-    };
-  }
-
-  /**
-   * Downmix para mono (se veio stereo/multi), aplica ganho e retorna Float32Array.
-   */
-  _downmixToMono(inputs) {
-    if (!inputs || inputs.length === 0) {
-      return null;
-    }
-    const chan = inputs[0];     // array de canais
-    if (!chan || chan.length === 0) {
-      return null;
-    }
-    const frames = chan[0].length;
-    if (frames === 0) {
-      return null;
-    }
-
-    const out = new Float32Array(frames);
-    if (chan.length === 1) {
-      const c0 = chan[0];
-      for (let i = 0; i < frames; i++) {
-        out[i] = c0[i] * this.gain;
-      }
-    } else {
-      // média simples dos canais
-      const n = chan.length;
-      for (let i = 0; i < frames; i++) {
-        let s = 0;
-        for (let c = 0; c < n; c++) s += chan[c][i];
-        out[i] = (s / n) * this.gain;
-      }
-    }
-    return out;
-  }
-
-  /**
-   * Reamostragem linear de inSampleRate -> sampleRateTarget.
-   * Mantém fase fracionária entre chamadas (stream contínuo).
-   */
-  _resampleLinear(mono) {
-    if (this.sampleRateIn === this.sampleRateTarget) {
-      return mono; // sem reamostrar
-    }
-
-    const ratio = this._resampleRatio; // in/out
-    const inLen = mono.length;
-    if (inLen === 0) return new Float32Array(0);
-
-    // Estimativa de tamanho de saída
-    const approxOut = Math.max(0, Math.floor((inLen + (1 - this._resampleFrac)) / ratio));
-    const out = new Float32Array(approxOut);
-
-    let inPos = this._resampleFrac; // posição fracionária no buffer de entrada
-    let o = 0;
-
-    while (true) {
-      const i0 = Math.floor(inPos);
-      if (i0 + 1 >= inLen) break;
-
-      const frac = inPos - i0;
-      const s0 = mono[i0];
-      const s1 = mono[i0 + 1];
-      out[o++] = s0 + (s1 - s0) * frac;
-
-      inPos += ratio;
-    }
-
-    // guarda fase fracionária para próxima chamada
-    this._resampleFrac = inPos - Math.floor(inPos);
-    return (o === out.length) ? out : out.subarray(0, o);
-  }
-
-  /**
-   * Acumula no buffer interno até atingir blockFramesTarget; quando atinge,
-   * envia para o main thread via transferable.
-   */
-  _accumulateAndMaybeEmit(block) {
-    if (block.length === 0) return;
-
-    this._accum.push(block);
-    this._accumLength += block.length;
-
-    while (this._accumLength >= this.blockFramesTarget) {
-      // junta só o necessário para um bloco "cheio"
-      const out = new Float32Array(this.blockFramesTarget);
-      let copied = 0;
-
-      while (copied < out.length) {
-        const head = this._accum[0];
-        const need = out.length - copied;
-        if (head.length <= need) {
-          out.set(head, copied);
-          copied += head.length;
-          this._accum.shift();
-        } else {
-          out.set(head.subarray(0, need), copied);
-          this._accum[0] = head.subarray(need); // sobra
-          copied += need;
-        }
-      }
-
-      this._accumLength -= out.length;
-
-      // envia para o main thread com transferência do buffer (zero-copy)
-      this.port.postMessage(
-        { type: 'pcm', sampleRate: this.sampleRateTarget, channels: 1, data: out },
-        [out.buffer]
-      );
-    }
-  }
-
-  /**
-   * Envia qualquer sobra (para flush/stop).
-   */
-  _flushAll() {
-    if (this._accumLength > 0 && this._accum.length > 0) {
-      const out = new Float32Array(this._accumLength);
-      let off = 0;
-      for (const blk of this._accum) {
-        out.set(blk, off);
-        off += blk.length;
-      }
-      this._accum = [];
-      this._accumLength = 0;
-      this.port.postMessage(
-        { type: 'pcm', sampleRate: this.sampleRateTarget, channels: 1, data: out },
-        [out.buffer]
-      );
-    }
-  }
-
-  /**
-   * Envia RMS/peak do último buffer (para VU meter no UI).
-   */
-  _maybeSendMeter(buf) {
-    const now = currentTime;
-    const period = this.meterIntervalMs / 1000;
-    if (now - this._lastMeterTime < period) return;
-
-    let peak = 0, sum = 0;
-    const n = buf.length;
-    for (let i = 0; i < n; i++) {
-      const v = Math.abs(buf[i]);
-      if (v > peak) peak = v;
-      sum += buf[i] * buf[i];
-    }
-    const rms = n > 0 ? Math.sqrt(sum / n) : 0;
-
-    this.port.postMessage({ type: 'meter', peak, rms });
-    this._lastMeterTime = now;
-  }
-
-  process(inputs, _outputs, _params) {
-    // 1) downmix
-    const mono = this._downmixToMono(inputs);
-    if (!mono) {
-      // ainda assim mantém o loop, e manda meter zerado periodicamente
-      this._maybeSendMeter(new Float32Array(0));
-      return true;
-    }
-
-    // 2) reamostrar (se necessário)
-    const resampled = this._resampleLinear(mono);
-
-    // 3) acumular e emitir blocos completos
-    this._accumulateAndMaybeEmit(resampled);
-
-    // 4) meter
-    this._maybeSendMeter(resampled);
-
-    return true;
-  }
+// Tenta importar o script do codificador LAME.
+// O caminho é relativo à localização do arquivo HTML principal.
+try {
+    // FIX: Use an absolute path from the root to ensure the script is found.
+    importScripts('/lame.min.js');
+} catch (e) {
+    console.error('Failed to import lame.min.js in AudioWorklet. Make sure the file is in the public directory.', e);
 }
 
-registerProcessor('encoder-processor', PcmStreamerProcessor);
+class EncoderProcessor extends AudioWorkletProcessor {
+    constructor(options) {
+        super();
+        this.encoder = null;
+        this.buffer = [];
+        this.bufferSize = 4096; // Tamanho do buffer para acumular áudio antes de enviar
+
+        if (typeof lamejs === 'undefined') {
+            this.port.postMessage({ type: 'error', message: 'lamejs not loaded.' });
+            return;
+        }
+
+        const { bitrate, sampleRate } = options.processorOptions;
+        // Inicializa o codificador LAME com 1 canal (mono), sampleRate e bitrate.
+        this.encoder = new lamejs.Mp3Encoder(1, sampleRate, bitrate);
+        
+        this.port.postMessage({ type: 'log', message: `Encoder initialized with sampleRate: ${sampleRate}, bitrate: ${bitrate}` });
+    }
+
+    process(inputs, outputs, parameters) {
+        if (!this.encoder) {
+            return true; // Não processa se o codificador falhou ao inicializar
+        }
+        
+        const input = inputs[0];
+        if (input && input.length > 0) {
+            // Pega o primeiro canal (áudio já deve estar mixado para mono se necessário antes de chegar aqui)
+            const pcmData = input[0]; 
+            
+            if (pcmData) {
+                // Adiciona os novos dados ao buffer
+                this.buffer.push(new Float32Array(pcmData));
+
+                let totalLength = this.buffer.reduce((acc, val) => acc + val.length, 0);
+
+                // Se o buffer atingiu o tamanho desejado, processa e envia
+                if (totalLength >= this.bufferSize) {
+                    const combined = new Float32Array(totalLength);
+                    let offset = 0;
+                    for (const buf of this.buffer) {
+                        combined.set(buf, offset);
+                        offset += buf.length;
+                    }
+                    this.buffer = [];
+
+                    // Converte de Float32 (-1 a 1) para Int16 PCM, que é o que o LAME espera
+                    const pcmInt16 = new Int16Array(combined.length);
+                    for (let i = 0; i < combined.length; i++) {
+                        const s = Math.max(-1, Math.min(1, combined[i]));
+                        pcmInt16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+                    }
+
+                    // Codifica o buffer para MP3. O LAME pode retornar vários blocos.
+                    const mp3Blocks = this.encoder.encodeBuffer(pcmInt16);
+                    
+                    if (mp3Blocks.length > 0) {
+                        // Envia os dados MP3 para o main thread para serem transmitidos
+                        this.port.postMessage({ type: 'data', data: mp3Blocks }, [mp3Blocks.buffer]);
+                    }
+                }
+            }
+        }
+
+        return true; // Mantém o processador vivo
+    }
+}
+
+registerProcessor('encoder-processor', EncoderProcessor);

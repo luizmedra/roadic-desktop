@@ -90,6 +90,7 @@ export const CoPilotModal = ({
         setError('');
 
         try {
+            // FIX: Use the correct class name 'GoogleGenAI' as per the guidelines.
             const ai = new GoogleGenAI({ apiKey: geminiApiKey });
 
             const fullPrompt = `${prompt}\n\n(Instrução: Gere um texto informativo e conciso, ideal para um locutor de rádio ler ao vivo. O texto deve ser puro, sem formatação ou notas de produção.)`;
