@@ -7,7 +7,7 @@ import { Icon } from '../Icon';
 const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const EQ_PRESETS: { [key: string]: { [key: string]: number } } = {
     'Manual': {},
-    'Flat': { '32': 0, '64': 0, '125': 0, '250': 0, '500': 0, '1000': 0, '2000': 0, '4000': 0, '8000': 0, '16000': 0 },
+    'Flat': { '32': 0, '64': 1.5, '125': 0.8, '250': 0, '500': -0.5, '1000': -0.5, '2000': 0, '4000': 0.8, '8000': 1.5, '16000': 2.0 },
     'Bass Boost': { '32': 6, '64': 5, '125': 4, '250': 2 },
     'Bass Reducer': { '32': -6, '64': -5, '125': -4, '250': -2 },
     'Vocal Booster': { '500': 2, '1000': 3, '2000': 4, '4000': 3 },
@@ -44,7 +44,9 @@ export const DSPModal = ({
             const presetName = value as string;
             const presetValues = EQ_PRESETS[presetName];
             if (presetName !== 'Manual' && presetValues) {
-                const newBands = { ...EQ_PRESETS['Flat'] };
+                // Base zerada para garantir que os presets sejam aplicados de forma limpa
+                const flatBands = { '32': 0, '64': 0, '125': 0, '250': 0, '500': 0, '1000': 0, '2000': 0, '4000': 0, '8000': 0, '16000': 0 };
+                const newBands = { ...flatBands };
                 for (const freq in presetValues) {
                     newBands[freq] = presetValues[freq];
                 }

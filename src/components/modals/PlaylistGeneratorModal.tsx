@@ -1,95 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { FileNode, LibraryTree, TeaserConfig } from '../../types';
+import { FileNode, LibraryTree } from '../../types';
 import { VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, getAudioDuration, getArtistsFromString, extractMetadataFromPath } from '../../utils';
 import { Icon } from '../Icon';
 import { FileSelectorModal } from './FileSelectorModal';
-
-const FolderSelector = ({
-    title,
-    libraryTree,
-    onSelect,
-    onClose,
-    allowMultiple,
-    selectedPaths
-}: {
-    title: string;
-    libraryTree: LibraryTree;
-    onSelect: (paths: string[]) => void;
-    onClose: () => void;
-    allowMultiple: boolean;
-    selectedPaths: string[];
-}) => {
-    const [currentSelection, setCurrentSelection] = useState<string[]>(selectedPaths);
-
-    // FIX: Correctly find all folders, including nested ones, from the library tree.
-    const allFolders = useMemo(() => {
-        const folders: FileNode[] = [];
-        const traverse = (node: FileNode) => {
-            if (node.type === 'folder') {
-                folders.push(node);
-                if (node.children) {
-                    node.children.forEach(traverse);
-                }
-            }
-        };
-        Object.values(libraryTree).forEach(categoryContent => {
-            const nodes = Array.isArray(categoryContent) ? categoryContent : Object.values(categoryContent).flat();
-            nodes.forEach(traverse);
-        });
-        return folders;
-    }, [libraryTree]);
-
-    const handleToggle = (path: string) => {
-        if (allowMultiple) {
-            setCurrentSelection(prev => 
-                prev.includes(path) ? prev.filter(p => p !== path) : [...prev, path]
-            );
-        } else {
-            setCurrentSelection([path]);
-        }
-    };
-
-    const handleConfirm = () => {
-        onSelect(currentSelection);
-        onClose();
-    };
-
-    return (
-        <div className="modal-overlay" onClick={onClose}>
-            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-                <div className="modal-header">
-                    <h3>{title}</h3>
-                    <button onClick={onClose} className="close-button" aria-label="Fechar"><Icon name="close"/></button>
-                </div>
-                <div className="vignette-folder-list" style={{maxHeight: '50vh'}}>
-                     {allFolders.length > 0 ? (
-                        allFolders.map(folder => (
-                            <div key={folder.path} className="folder-selector-item">
-                                <input 
-                                    type={allowMultiple ? "checkbox" : "radio"}
-                                    id={`folder-sel-${folder.path}`}
-                                    name="folder-selector"
-                                    checked={currentSelection.includes(folder.path)}
-                                    onChange={() => handleToggle(folder.path)}
-                                />
-                                <label htmlFor={`folder-sel-${folder.path}`}>
-                                    <Icon name="folder" />
-                                    <span>{folder.name}</span>
-                                </label>
-                            </div>
-                        ))
-                     ) : (
-                        <p className="empty-folder-list">Nenhuma pasta carregada na biblioteca.</p>
-                     )}
-                </div>
-                 <div className="modal-footer">
-                     <button className="btn-cancel" onClick={onClose}>Cancelar</button>
-                     <button className="btn-confirm" onClick={handleConfirm}>Confirmar</button>
-                </div>
-            </div>
-        </div>
-    );
-};
+import { FolderSelectorModal } from './FolderSelectorModal';
 
 export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfirmation }: {
     isOpen: boolean;
@@ -112,16 +26,16 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
     const [repeatAlbumMinutes, setRepeatAlbumMinutes] = useState(120);
     const [compareAlbumsSameArtistOnly, setCompareAlbumsSameArtistOnly] = useState(true);
 
-    const [isMusicSelectorOpen, setIsMusicSelectorOpen] = useState(false);
-    const [isVignetteSelectorOpen, setIsVignetteSelectorOpen] = useState(false);
     const [isOpeningVignetteSelectorOpen, setIsOpeningVignetteSelectorOpen] = useState(false);
+    const [isMusicFolderSelectorOpen, setIsMusicFolderSelectorOpen] = useState(false);
+    const [isVignetteFolderSelectorOpen, setIsVignetteFolderSelectorOpen] = useState(false);
     const [isGenerating, setIsGenerating] = useState(false);
     const [statusMessage, setStatusMessage] = useState('');
 
     const musicFolders = musicFolderPaths.map(path => findNodeByPath(path, libraryTree)).filter((n): n is FileNode => n !== null);
     const vignetteFolder = vignetteFolderPath ? findNodeByPath(vignetteFolderPath, libraryTree) : null;
     const openingVignetteNode = openingVignettePath ? findNodeByPath(openingVignettePath, libraryTree) : null;
-
+    
     const vignetteLibraryTree = useMemo(() => {
         const tree: LibraryTree = {};
         VIGNETTE_CATEGORIES.forEach(cat => {
@@ -131,6 +45,7 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
         });
         return tree;
     }, [libraryTree]);
+
 
     useEffect(() => {
         if (!isOpen) {
@@ -273,6 +188,7 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
 
             setStatusMessage('Salvando o arquivo...');
             const playlistData = JSON.stringify(finalPlaylist, null, 2);
+            // FIX: The 'blob' variable was not defined. It is now created from the playlist data string.
             const blob = new Blob([playlistData], { type: 'application/json' });
             const suggestedName = `${playlistName.replace(/[^a-z0-9]/gi, '_')}.rpl`;
             
@@ -350,13 +266,15 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
                                     <label>Pastas de Músicas</label>
                                     <div className="folder-selection-display">
                                         {musicFolders.length > 0 ? (
-                                            <ul>{musicFolders.map(f => <li key={f.path}><Icon name="folder"/> {f.name}</li>)}</ul>
+                                            <ul style={{ maxHeight: '100px', overflowY: 'auto' }}>
+                                                {musicFolders.map(folder => <li key={folder.path}><Icon name="folder" /> {folder.path.split('/').join(' / ')}</li>)}
+                                            </ul>
                                         ) : (
-                                            <p className="no-folder-selected">Nenhuma pasta selecionada.</p>
+                                            <span className="no-folder-selected">Nenhuma pasta de música selecionada.</span>
                                         )}
                                         <div className="folder-selection-actions">
                                             <button onClick={() => setMusicFolderPaths([])} disabled={musicFolders.length === 0}>Limpar</button>
-                                            <button onClick={() => setIsMusicSelectorOpen(true)}>Selecionar Pastas</button>
+                                            <button onClick={() => setIsMusicFolderSelectorOpen(true)}>Selecionar</button>
                                         </div>
                                     </div>
                                 </div>
@@ -365,28 +283,31 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
                                     <label>Pasta de Vinhetas (Opcional)</label>
                                      <div className="folder-selection-display">
                                         {vignetteFolder ? (
-                                            <ul><li><Icon name="folder"/> {vignetteFolder.name}</li></ul>
+                                             <span><Icon name="folder" /> {vignetteFolder.path.split('/').join(' / ')}</span>
                                         ) : (
-                                            <p className="no-folder-selected">Nenhuma pasta selecionada.</p>
+                                            <span className="no-folder-selected">Nenhuma pasta de vinheta selecionada.</span>
                                         )}
                                         <div className="folder-selection-actions">
                                             <button onClick={() => setVignetteFolderPath(null)} disabled={!vignetteFolder}>Limpar</button>
-                                            <button onClick={() => setIsVignetteSelectorOpen(true)}>Selecionar Pasta</button>
+                                            <button onClick={() => setIsVignetteFolderSelectorOpen(true)}>Selecionar</button>
                                         </div>
                                     </div>
                                 </div>
 
                                 <div className="form-group">
                                     <label>Vinheta de Abertura (Opcional)</label>
-                                    <div className="folder-selection-display">
+                                    <div className="selected-file-display">
                                         {openingVignetteNode ? (
-                                            <ul><li><Icon name="audio_file"/> {openingVignetteNode.name}</li></ul>
+                                            <>
+                                            <Icon name="audio_file"/>
+                                            <span title={openingVignetteNode.path}>{openingVignetteNode.name}</span>
+                                            </>
                                         ) : (
-                                            <p className="no-folder-selected">Nenhuma vinheta selecionada.</p>
+                                            <span className="no-folder-selected">Nenhuma vinheta selecionada.</span>
                                         )}
-                                        <div className="folder-selection-actions">
+                                        <div className="folder-selection-actions" style={{marginLeft: 'auto'}}>
                                             <button onClick={() => setOpeningVignettePath(null)} disabled={!openingVignetteNode}>Limpar</button>
-                                            <button onClick={() => setIsOpeningVignetteSelectorOpen(true)}>Selecionar Vinheta</button>
+                                            <button onClick={() => setIsOpeningVignetteSelectorOpen(true)}>Selecionar</button>
                                         </div>
                                     </div>
                                 </div>
@@ -447,26 +368,6 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
                     )}
                 </div>
             </div>
-            {isMusicSelectorOpen && (
-                <FolderSelector 
-                    title="Selecione as Pastas de Músicas"
-                    libraryTree={libraryTree}
-                    onSelect={(paths) => setMusicFolderPaths(paths)}
-                    onClose={() => setIsMusicSelectorOpen(false)}
-                    allowMultiple={true}
-                    selectedPaths={musicFolderPaths}
-                />
-            )}
-             {isVignetteSelectorOpen && (
-                <FolderSelector 
-                    title="Selecione a Pasta de Vinhetas"
-                    libraryTree={libraryTree}
-                    onSelect={(paths) => setVignetteFolderPath(paths[0] || null)}
-                    onClose={() => setIsVignetteSelectorOpen(false)}
-                    allowMultiple={false}
-                    selectedPaths={vignetteFolderPath ? [vignetteFolderPath] : []}
-                />
-            )}
              {isOpeningVignetteSelectorOpen && (
                 <FileSelectorModal 
                     isOpen={isOpeningVignetteSelectorOpen}
@@ -475,6 +376,30 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
                     onSelectFile={(fileNode) => {
                         setOpeningVignettePath(fileNode.path);
                     }}
+                />
+            )}
+             {isMusicFolderSelectorOpen && (
+                <FolderSelectorModal
+                    isOpen={isMusicFolderSelectorOpen}
+                    onClose={() => setIsMusicFolderSelectorOpen(false)}
+                    libraryTree={libraryTree}
+                    onSelect={setMusicFolderPaths}
+                    allowMultiple={true}
+                    title="Selecionar Pastas de Música"
+                    initialSelectedPaths={musicFolderPaths}
+                    allowedCategories={['Músicas']}
+                />
+            )}
+            {isVignetteFolderSelectorOpen && (
+                <FolderSelectorModal
+                    isOpen={isVignetteFolderSelectorOpen}
+                    onClose={() => setIsVignetteFolderSelectorOpen(false)}
+                    libraryTree={libraryTree}
+                    onSelect={(paths) => setVignetteFolderPath(paths[0] || null)}
+                    allowMultiple={false}
+                    title="Selecionar Pasta de Vinhetas"
+                    initialSelectedPaths={vignetteFolderPath ? [vignetteFolderPath] : []}
+                    allowedCategories={VIGNETTE_CATEGORIES}
                 />
             )}
         </>

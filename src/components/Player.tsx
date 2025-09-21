@@ -74,21 +74,32 @@ const Player = ({
   const volumeSliderRef = useRef<HTMLInputElement>(null);
   const [isTitleOverflowing, setIsTitleOverflowing] = useState(false);
 
+  // FIX: Rewrote the effect to prevent an infinite re-render loop.
+  // It now safely checks for title overflow only when necessary.
   useLayoutEffect(() => {
-    if (isVozBrasilActive) {
-      setIsTitleOverflowing(false);
-      return;
-    }
     const checkOverflow = () => {
+      if (isVozBrasilActive) {
+        setIsTitleOverflowing(prev => (prev ? false : prev)); // Only update if needed
+        return;
+      }
+      
       const el = titleRef.current;
       if (el) {
         const hasOverflow = el.scrollWidth > el.clientWidth;
-        setIsTitleOverflowing(hasOverflow);
+        // This is the key to preventing the loop: only set state if the value has changed.
+        setIsTitleOverflowing(prev => (prev !== hasOverflow ? hasOverflow : prev));
+      } else {
+        setIsTitleOverflowing(prev => (prev ? false : prev)); // Only update if needed
       }
     };
-    setIsTitleOverflowing(false);
-    const timeoutId = setTimeout(checkOverflow, 100);
+
+    // Check after a short delay to allow the DOM to render the new title.
+    const timeoutId = setTimeout(checkOverflow, 150);
+    
+    // Also check on window resize.
     window.addEventListener('resize', checkOverflow);
+
+    // Cleanup function.
     return () => {
       clearTimeout(timeoutId);
       window.removeEventListener('resize', checkOverflow);

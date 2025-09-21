@@ -1039,17 +1039,16 @@ export const App = () => {
         return null;
     }, [libraryTree]);
 
-    // FIX: Aprimora a função de resolução de tipo para priorizar a categoria da biblioteca,
-    // garantindo que a classificação seja sempre precisa, independentemente do que está salvo
-    // em um arquivo de playlist antigo.
-    const resolvePlaylistItemType = useCallback((_pItem: { type?: string }, node: FileNode | null): PlaylistItem['type'] => {
-        // 1. A categoria na biblioteca é a fonte da verdade.
+    const resolvePlaylistItemType = useCallback((node: FileNode | null): PlaylistItem['type'] => {
         if (node) {
+            const metadata = extractMetadataFromPath(node.path, node.name);
+            if (metadata.detectedType) {
+                return metadata.detectedType;
+            }
             const category = findCategoryForPath(node.path);
             if (category === 'Spots Comerciais') return 'commercial';
             if (category && VIGNETTE_CATEGORIES.includes(category)) return 'vignette';
         }
-        // 2. O padrão é 'music'.
         return 'music';
     }, [findCategoryForPath]);
 
@@ -1147,8 +1146,7 @@ export const App = () => {
                 const resolvedItems = await Promise.all(
                     (parsedContent as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (pItem) => {
                         const node = findNodeByPath(pItem.path, libraryTree);
-                        // FIX: Utiliza a função central e corrigida para garantir o tipo correto.
-                        const itemType = resolvePlaylistItemType(pItem, node);
+                        const itemType = resolvePlaylistItemType(node);
 
                         if (node && node.file) {
                             const duration = await getAudioDuration(node.file);
@@ -1178,23 +1176,17 @@ export const App = () => {
             const activeContracts = commercialContracts.filter(c => {
                 if (!c.enabled || c.currentInsertions >= c.totalInsertions) return false;
                 
-                // Verificação de data: o contrato deve estar ativo hoje.
                 if (c.startDate > todayStr || c.endDate < todayStr) return false;
 
                 const isOvernight = c.startTime >= c.endTime;
 
                 if (isOvernight) {
-                    // Caso 1: Parte noturna do dia (ex: hoje às 23:50 para um contrato 23:00-02:00)
-                    // Verifica se o dia de hoje está na programação E se a hora atual é depois da hora de início.
-                    const inEveningPortion = c.days.includes(dayOfWeek) && timeStr >= c.startTime;
-
-                    // Caso 2: Parte da manhã do dia seguinte (ex: hoje às 01:30 para um contrato 23:00-02:00)
-                    // Verifica se o dia ANTERIOR estava na programação E se a hora atual é antes da hora de término.
                     const yesterday = (dayOfWeek - 1 + 7) % 7;
+                    const inEveningPortion = c.days.includes(dayOfWeek) && timeStr >= c.startTime;
                     const inMorningPortion = c.days.includes(yesterday) && timeStr < c.endTime;
                     
                     return inEveningPortion || inMorningPortion;
-                } else { // Contrato no mesmo dia (ex: 09:00-18:00)
+                } else {
                     return c.days.includes(dayOfWeek) && timeStr >= c.startTime && timeStr < c.endTime;
                 }
             });
@@ -1221,7 +1213,7 @@ export const App = () => {
                         type: 'commercial' as const,
                         isOffline: node.isOffline,
                         transient: true,
-                        contractId: contract.id, // Link to contract
+                        contractId: contract.id,
                     };
                 }
                 return null;
@@ -1231,7 +1223,6 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-             // FIX: The variable 'config' was not defined. It should be 'teaserConfig'.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -1270,29 +1261,32 @@ export const App = () => {
             ensureAudioContext();
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
 
-            // Log de reprodução
-            if (currentTrack.duration > 0) {
-                const trackNode = findNodeByPath(currentTrack.path, libraryTree);
-                const itemType = currentTrack.isStream 
-                    ? 'stream' 
-                    : resolvePlaylistItemType(currentTrack, trackNode);
+            // FIX: Check for placeholder types before assigning to a logType that does not support them.
+            // This prevents a TypeScript error and ensures placeholders are not logged.
+            if (currentTrack.duration > 0 && !currentTrack.isResolving) {
+                if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
+                    return; // Do not log placeholders
+                }
+                
+                let logType: PlaybackLogEntry['type'] = currentTrack.type;
 
-                const logType: PlaybackLogEntry['type'] = 
-                    (itemType === 'event_placeholder' || itemType === 'bloco_comercial_placeholder') 
-                    ? 'other' 
-                    : itemType;
-
+                if (currentTrack.isStream) {
+                    logType = 'stream';
+                }
+                
+                const category = findCategoryForPath(currentTrack.path);
+                
                 await db.addLogEntry({
                     source: 'Playlist',
                     type: logType,
                     name: currentTrack.name,
                     path: currentTrack.path,
-                    artist: currentTrack.artist || null,
-                    duration: currentTrack.duration
+                    artist: logType === 'music' ? (currentTrack.artist || null) : null,
+                    duration: currentTrack.duration,
+                    category: category || undefined,
                 });
             }
-
-            // Define a fonte do áudio
+    
             const activePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefA : playerPathRefB;
             if (currentTrack.isStream) {
                  activeAudio.src = currentTrack.path;
@@ -1319,14 +1313,13 @@ export const App = () => {
                     return;
                  }
             }
-
+    
             if (currentTrack.isSnippet && currentTrack.snippetStartTime) {
                 activeAudio.currentTime = currentTrack.snippetStartTime;
             } else {
                  activeAudio.currentTime = 0;
             }
-
-            // Toca o áudio
+    
             try {
                 activeAudio.load();
                 await activeAudio.play();
@@ -1361,7 +1354,7 @@ export const App = () => {
         };
     
         runPlayback();
-    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, libraryTree, resolvePlaylistItemType]);
+    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath]);
 
     // Efeito para Transições Automáticas (Crossfade e Silêncio)
     useEffect(() => {
@@ -1720,8 +1713,8 @@ export const App = () => {
             if (!fileNode.file) return null;
             const duration = await getAudioDuration(fileNode.file);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
-            const itemType = resolvePlaylistItemType({ type: undefined }, fileNode);
-            const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : itemType === 'commercial' ? `[COMERCIAL] ${fileNode.name}` : fileNode.name;
+            const itemType = metadata.detectedType || resolvePlaylistItemType(fileNode);
+            const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : itemType === 'commercial' ? `[COMERCIAL] ${fileNode.name}` : metadata.title;
             const sourceFolderPath = fileNode.path.includes('/') ? fileNode.path.substring(0, fileNode.path.lastIndexOf('/')) : fileNode.path;
     
             return {
@@ -2335,13 +2328,13 @@ export const App = () => {
                 
                 const newPlaylistItemsPromises = (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
                     const node = findNodeByPath(item.path, libraryTree);
-                    const resolvedType = resolvePlaylistItemType(item, node);
+                    const resolvedType = resolvePlaylistItemType(node);
                     if (node && node.file) {
                          const duration = await getAudioDuration(node.file);
                          const metadata = extractMetadataFromPath(node.path, node.name);
                          return {
                             id: `${node.path}-${Date.now()}-${Math.random()}`,
-                            name: item.name || node.name,
+                            name: item.name || metadata.title,
                             duration,
                             formattedDuration: formatDuration(duration),
                             file: node.file,
@@ -2418,13 +2411,15 @@ export const App = () => {
         
         if (!pad.file || !audio || !context) return;
         
+        const category = pad.path ? findCategoryForPath(pad.path) : null;
         db.addLogEntry({
             source: 'Cartwall',
             type: 'cartwall',
             name: pad.name,
             path: pad.path || 'N/A',
             artist: null, 
-            duration: pad.totalDuration
+            duration: pad.totalDuration,
+            category: category || undefined,
         });
         
         if (!cartSourceNodeRefs.current[padIndex]) {

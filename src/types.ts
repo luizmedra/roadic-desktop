@@ -33,6 +33,7 @@ export interface PlaybackLogEntry {
     artist: string | null;
     path: string;
     duration: number;
+    category?: string; // Adicionado para melhor filtragem de relatórios
 }
 
 // --- NOVO: LOG PARA IA ---

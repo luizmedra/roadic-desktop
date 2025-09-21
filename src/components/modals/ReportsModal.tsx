@@ -1,11 +1,9 @@
-
 import React, { useState, useEffect, useCallback } from 'react';
 import { CommercialContract, PlaybackLogEntry, ReportType } from '../../types';
 import * as db from '../../db';
 import { Icon } from '../Icon';
 import { formatDuration } from '../../utils';
 
-// TIPOS DE DADOS PARA OS NOVOS RELATÓRIOS
 interface ArtistReportItem {
     artist: string;
     count: number;
@@ -13,18 +11,15 @@ interface ArtistReportItem {
 interface TrackReportItem {
     name: string;
     artist: string | null;
-    path: string; // Adicionado para uma chave única
+    path: string;
     count: number;
 }
-// NOVO TIPO PARA SPOTS
 interface CommercialReportItem {
     name: string;
     count: number;
-    path: string; // Adicionado para uma chave única
+    path: string;
 }
 
-
-// Função para obter a data local no formato YYYY-MM-DD para evitar bugs de fuso horário
 const getLocalDateString = (date: Date): string => {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -42,16 +37,12 @@ export const ReportsModal = ({
     commercialContracts: CommercialContract[];
 }) => {
     const [reportData, setReportData] = useState<any[]>([]);
-    const [reportType, setReportType] = useState<ReportType>('proofOfPerformance');
-    
+    const [reportType, setReportType] = useState<ReportType>('topTracks');
     const [startDate, setStartDate] = useState(() => getLocalDateString(new Date()));
     const [endDate, setEndDate] = useState(() => getLocalDateString(new Date()));
-
     const [isLoading, setIsLoading] = useState(false);
     const [reportGenerated, setReportGenerated] = useState(false);
-    
-    // State for Proof of Performance report
-    // This now derives its value directly from the contracts, not from scanning logs.
+
     const uniqueSpots = React.useMemo(() => {
         const spotMap = new Map<string, { name: string, path: string }>();
         commercialContracts.forEach(contract => {
@@ -63,8 +54,31 @@ export const ReportsModal = ({
     }, [commercialContracts]);
 
     const [selectedSpotPath, setSelectedSpotPath] = useState<string>('');
-    
     const isDateRangeValid = new Date(startDate) <= new Date(endDate);
+
+    const isValidMusic = (log: PlaybackLogEntry) => {
+        if (log.type !== 'music') return false;
+
+        // Strong indicator from cartwall logger or other sources
+        if (log.category && log.category.toLowerCase() === 'spots comerciais') return false;
+
+        if (!log.name || !log.name.trim()) return false;
+
+        // Check for non-music patterns in the name, removing common delimiters
+        const patternMatchName = log.name.replace(/[\[\]#\(\)\{\}]/g, '').trim().toUpperCase();
+        const nonMusicPrefixes = [
+            'SPOT', 'COMERCIAL', 'PATROCINIO', 'APOIO',
+            'VINHETA', 'JINGLE', 'TEASER', 'CHAMADA', 'TRILHA', 'PASSAGEM', 'ABERTURA', 'ENCERRAMENTO',
+            'EVENTO', 'HORA CERTA', 'TEMPERATURA'
+        ];
+
+        if (nonMusicPrefixes.some(prefix => patternMatchName.startsWith(prefix))) {
+            return false;
+        }
+
+        return true;
+    };
+
 
     const fetchAndProcessLogs = useCallback(async () => {
         if (!isDateRangeValid) return;
@@ -76,9 +90,9 @@ export const ReportsModal = ({
 
             const [endY, endM, endD] = endDate.split('-').map(Number);
             const end = new Date(endY, endM - 1, endD, 23, 59, 59, 999);
-            
+
             const fetchedLogs = (await db.getLogsInRange(start, end)) || [];
-            
+
             if (reportType === 'proofOfPerformance') {
                 if (selectedSpotPath) {
                     const spotLog = fetchedLogs
@@ -91,8 +105,14 @@ export const ReportsModal = ({
             } else if (reportType === 'topArtists') {
                 const artistMap = new Map<string, number>();
                 fetchedLogs.forEach(log => {
-                    if (log.artist && log.type === 'music') {
-                        const artists = log.artist.split('/').map(a => a.trim());
+                    if (
+                        isValidMusic(log) && 
+                        log.artist && 
+                        log.artist.trim() && 
+                        log.artist.trim() !== '-' && 
+                        !/^\d+$/.test(log.artist.trim()) // Exclude purely numeric artists
+                    ) {
+                        const artists = log.artist.split(/[\/,&]/).map(a => a.trim()).filter(Boolean);
                         artists.forEach(artist => {
                             artistMap.set(artist, (artistMap.get(artist) || 0) + 1);
                         });
@@ -106,45 +126,38 @@ export const ReportsModal = ({
             } else if (reportType === 'topTracks') {
                 const trackMap = new Map<string, TrackReportItem>();
                 fetchedLogs.forEach(log => {
-                    // A true song should have type 'music'.
-                    // We also filter out special items which might have been logged as 'music'
-                    // either due to past logic or miscategorization. These are identified by name prefixes.
-                    const isSpecialItemByName = 
-                        log.name.startsWith('[COMERCIAL]') ||
-                        log.name.startsWith('[VINHETA]') ||
-                        log.name.startsWith('[TEASER]') ||
-                        log.name.startsWith('[HORA') ||
-                        log.name.startsWith('[TEMP') ||
-                        log.name.startsWith('[STREAM]');
-
-                    if (log.type === 'music' && !isSpecialItemByName) {
+                    if (isValidMusic(log)) {
                         const key = log.path;
-                        if (!trackMap.has(key)) {
-                            trackMap.set(key, { name: log.name, artist: log.artist, path: log.path, count: 0 });
+                        const existing = trackMap.get(key);
+                        if (existing) {
+                            existing.count += 1;
+                        } else {
+                            trackMap.set(key, { name: log.name, artist: log.artist, path: log.path, count: 1 });
                         }
-                        trackMap.get(key)!.count += 1;
                     }
                 });
-                 const sortedTracks: TrackReportItem[] = Array.from(trackMap.values())
+                const sortedTracks: TrackReportItem[] = Array.from(trackMap.values())
                     .sort((a, b) => b.count - a.count);
                 setReportData(sortedTracks);
             } else if (reportType === 'topCommercials') {
                 const commercialMap = new Map<string, CommercialReportItem>();
                 fetchedLogs.forEach(log => {
-                    // FIX: Filter only for 'commercial' type to create the "Spots Mais Tocados" report,
-                    // excluding cartwall items which might be vignettes or jingles.
-                    if (log.type === 'commercial') {
+                    const isCommercialFromPlaylist = log.type === 'commercial';
+                    const isCommercialFromCartwall = log.type === 'cartwall' && log.category === 'Spots Comerciais';
+                    if (isCommercialFromPlaylist || isCommercialFromCartwall) {
                         const key = log.path;
-                        if (!commercialMap.has(key)) {
-                            commercialMap.set(key, { name: log.name, path: log.path, count: 0 });
+                        const existing = commercialMap.get(key);
+                        if (existing) {
+                            existing.count += 1;
+                        } else {
+                            commercialMap.set(key, { name: log.name, path: log.path, count: 1 });
                         }
-                        commercialMap.get(key)!.count += 1;
                     }
                 });
                 const sortedCommercials: CommercialReportItem[] = Array.from(commercialMap.values())
                     .sort((a, b) => b.count - a.count);
                 setReportData(sortedCommercials);
-            } else { // fullLog
+            } else {
                 setReportData(fetchedLogs.sort((a, b) => b.timestamp - a.timestamp));
             }
 
@@ -163,25 +176,29 @@ export const ReportsModal = ({
             const today = getLocalDateString(new Date());
             setStartDate(today);
             setEndDate(today);
-            setReportType('proofOfPerformance');
+            setReportType('topTracks');
             setSelectedSpotPath('');
         }
     }, [isOpen]);
-    
+
     const handlePrint = () => window.print();
 
     const exportToCsv = () => {
         if (reportData.length === 0) return;
-
         let headers: string[] = [];
         let rows: (string|number)[][] = [];
         let filename = `relatorio_roadic_${startDate}_${endDate}.csv`;
+
+        const escapeCsv = (str: string | null | undefined) => {
+            if (str === null || str === undefined) return '""';
+            return `"${String(str).replace(/"/g, '""')}"`;
+        }
 
         if (reportType === 'topArtists') {
             headers = ['#', 'Artista', 'Execuções'];
             rows = (reportData as ArtistReportItem[]).map((item, index) => [
                 index + 1,
-                `"${item.artist.replace(/"/g, '""')}"`,
+                escapeCsv(item.artist),
                 item.count
             ]);
             filename = `artistas_mais_tocados_${startDate}_${endDate}.csv`;
@@ -189,8 +206,8 @@ export const ReportsModal = ({
             headers = ['#', 'Música', 'Artista', 'Execuções'];
             rows = (reportData as TrackReportItem[]).map((item, index) => [
                 index + 1,
-                `"${item.name.replace(/"/g, '""')}"`,
-                item.artist ? `"${item.artist.replace(/"/g, '""')}"` : '',
+                escapeCsv(item.name),
+                escapeCsv(item.artist || '-'),
                 item.count
             ]);
             filename = `musicas_mais_tocadas_${startDate}_${endDate}.csv`;
@@ -198,27 +215,25 @@ export const ReportsModal = ({
             headers = ['#', 'Spot Comercial', 'Execuções'];
             rows = (reportData as CommercialReportItem[]).map((item, index) => [
                 index + 1,
-                `"${item.name.replace(/"/g, '""')}"`,
+                escapeCsv(item.name),
                 item.count
             ]);
             filename = `spots_mais_tocados_${startDate}_${endDate}.csv`;
         } else if (reportType === 'proofOfPerformance') {
-             headers = ['Data', 'Hora', 'Spot'];
-             rows = (reportData as PlaybackLogEntry[]).map(item => [
-                 new Date(item.timestamp).toLocaleDateString('pt-BR'),
-                 new Date(item.timestamp).toLocaleTimeString('pt-BR'),
-                 `"${item.name.replace(/"/g, '""')}"`,
-             ]);
-             const spotName = uniqueSpots.find(s => s.path === selectedSpotPath)?.name || 'spot';
-             filename = `comprovacao_${spotName.replace(/[^a-z0-9]/gi, '_')}_${startDate}_${endDate}.csv`;
+            headers = ['Data', 'Hora', 'Spot'];
+            rows = (reportData as PlaybackLogEntry[]).map(item => [
+                new Date(item.timestamp).toLocaleDateString('pt-BR'),
+                new Date(item.timestamp).toLocaleTimeString('pt-BR'),
+                escapeCsv(item.name),
+            ]);
+            const spotName = uniqueSpots.find(s => s.path === selectedSpotPath)?.name || 'spot';
+            filename = `comprovacao_${spotName.replace(/[^a-z0-9]/gi, '_')}_${startDate}_${endDate}.csv`;
         }
 
         if (headers.length === 0) return;
-
         const csvContent = "data:text/csv;charset=utf-8," 
             + headers.join(',') + '\n' 
             + rows.map(e => e.join(',')).join('\n');
-
         const encodedUri = encodeURI(csvContent);
         const link = document.createElement('a');
         link.setAttribute('href', encodedUri);
@@ -228,7 +243,6 @@ export const ReportsModal = ({
         document.body.removeChild(link);
     };
 
-
     const renderTable = () => {
         if (!reportGenerated) {
             return <div className="empty-placeholder"><Icon name="insights"/>Gere um relatório para exibir os dados.</div>;
@@ -237,10 +251,10 @@ export const ReportsModal = ({
             return <div className="empty-placeholder"><div className="spinner"></div>Carregando...</div>;
         }
         if (reportType === 'proofOfPerformance' && !selectedSpotPath && uniqueSpots.length > 0) {
-             return <div className="empty-placeholder"><Icon name="ads_click"/>Selecione um spot na lista acima e gere o relatório.</div>;
+            return <div className="empty-placeholder"><Icon name="ads_click"/>Selecione um spot na lista acima e gere o relatório.</div>;
         }
         if (reportData.length === 0) {
-             return <div className="empty-placeholder"><Icon name="search_off"/>Nenhum registro encontrado para os critérios selecionados.</div>;
+            return <div className="empty-placeholder"><Icon name="search_off"/>Nenhum registro encontrado.</div>;
         }
 
         switch (reportType) {
@@ -262,21 +276,21 @@ export const ReportsModal = ({
             case 'topArtists':
                 return (
                     <table className="reports-table">
-                        <thead><tr><th>#</th><th>Artista</th><th>Execuções</th></tr></thead>
+                        <thead><tr><th>#</th><th>ARTISTA</th><th>EXECUÇÕES</th></tr></thead>
                         <tbody>
                             {(reportData as ArtistReportItem[]).map((item, index) => (
-                                <tr key={item.artist}><td>{index + 1}</td><td>{item.artist}</td><td>{item.count}</td></tr>
+                                <tr key={item.artist + index}><td>{index + 1}</td><td>{item.artist}</td><td>{item.count}</td></tr>
                             ))}
                         </tbody>
                     </table>
                 );
             case 'topTracks':
-                 return (
+                return (
                     <table className="reports-table">
-                        <thead><tr><th>#</th><th>Música</th><th>Artista</th><th>Execuções</th></tr></thead>
+                        <thead><tr><th>#</th><th>MÚSICA</th><th>ARTISTA</th><th>EXECUÇÕES</th></tr></thead>
                         <tbody>
                             {(reportData as TrackReportItem[]).map((item, index) => (
-                                <tr key={item.path}><td>{index + 1}</td><td className="log-name-cell">{item.name}</td><td>{item.artist || '-'}</td><td>{item.count}</td></tr>
+                                <tr key={item.path + index}><td>{index + 1}</td><td className="log-name-cell">{item.name}</td><td>{item.artist || '-'}</td><td>{item.count}</td></tr>
                             ))}
                         </tbody>
                     </table>
@@ -284,17 +298,17 @@ export const ReportsModal = ({
             case 'topCommercials':
                 return (
                     <table className="reports-table">
-                        <thead><tr><th>#</th><th>Spot Comercial</th><th>Execuções</th></tr></thead>
+                        <thead><tr><th>#</th><th>SPOT</th><th>EXECUÇÕES</th></tr></thead>
                         <tbody>
                             {(reportData as CommercialReportItem[]).map((item, index) => (
-                                <tr key={item.path}><td>{index + 1}</td><td className="log-name-cell">{item.name}</td><td>{item.count}</td></tr>
+                                <tr key={item.path + index}><td>{index + 1}</td><td className="log-name-cell">{item.name}</td><td>{item.count}</td></tr>
                             ))}
                         </tbody>
                     </table>
                 );
             case 'fullLog':
                 return (
-                     <table className="reports-table">
+                    <table className="reports-table">
                         <thead><tr><th>Data/Hora</th><th>Nome</th><th>Tipo</th><th>Duração</th></tr></thead>
                         <tbody>
                             {(reportData as PlaybackLogEntry[]).map(log => (
@@ -313,11 +327,9 @@ export const ReportsModal = ({
         }
     };
 
-
     return (
         <div className="modal-overlay" onClick={onClose}>
             <div className="modal-content reports-modal printable-report" onClick={(e) => e.stopPropagation()}>
-                
                 <div className="printable-report-header">
                     <h2>{
                         reportType === 'proofOfPerformance' ? 'Relatório de Comprovação de Veiculação' :
@@ -352,15 +364,15 @@ export const ReportsModal = ({
                                     setSelectedSpotPath('');
                                 }
                             }}>
-                                <option value="proofOfPerformance">Comprovação (Spots)</option>
-                                <option value="topArtists">Artistas Mais Tocados</option>
                                 <option value="topTracks">Músicas Mais Tocadas</option>
+                                <option value="topArtists">Artistas Mais Tocados</option>
                                 <option value="topCommercials">Spots Mais Tocados</option>
+                                <option value="proofOfPerformance">Comprovação (Spots)</option>
                                 <option value="fullLog">Log de Reprodução Completo</option>
                             </select>
                         </div>
                         {reportType === 'proofOfPerformance' && (
-                             <div className="form-group">
+                            <div className="form-group">
                                 <label>Spot Comercial</label>
                                 <select value={selectedSpotPath} onChange={e => setSelectedSpotPath(e.target.value)}>
                                     <option value="">-- Selecione um Spot --</option>
@@ -368,7 +380,7 @@ export const ReportsModal = ({
                                 </select>
                             </div>
                         )}
-                         <div className="form-group">
+                        <div className="form-group">
                             <label htmlFor="report-start-date">Data de Início</label>
                             <input type="date" id="report-start-date" value={startDate} onChange={e => setStartDate(e.target.value)} />
                         </div>
@@ -376,7 +388,7 @@ export const ReportsModal = ({
                             <label htmlFor="report-end-date">Data de Fim</label>
                             <input type="date" id="report-end-date" value={endDate} onChange={e => setEndDate(e.target.value)} />
                         </div>
-                        <button className="btn-confirm" onClick={fetchAndProcessLogs} disabled={isLoading || !isDateRangeValid}>
+                        <button className="btn-confirm" onClick={fetchAndProcessLogs} disabled={isLoading || !isDateRangeValid || (reportType === 'proofOfPerformance' && !selectedSpotPath)}>
                             {isLoading ? 'Gerando...' : 'Gerar Relatório'}
                         </button>
                     </div>
@@ -385,7 +397,7 @@ export const ReportsModal = ({
                         {renderTable()}
                     </div>
                 </div>
-                 <div className="modal-footer">
+                <div className="modal-footer">
                     <button className="btn-secondary" onClick={handlePrint} disabled={reportData.length === 0 || isLoading}>
                         <Icon name="print"/> Imprimir / Salvar PDF
                     </button>

@@ -240,41 +240,76 @@ export const getArtistsFromString = (artistString: string | null | undefined): s
   return cleaned.split(',').map(s => s.trim()).filter(Boolean);
 };
 
-export const extractMetadataFromPath = (relativePath: string, fileName: string) => {
-    const cleanFileNameNoExt = fileName.replace(/\.[^/.]+$/, '');
-    const parts = (relativePath || '').split('/').filter(Boolean);
+export const extractMetadataFromPath = (relativePath: string, fileName: string): {
+    artist: string | null;
+    album: string | null;
+    title: string;
+    detectedType: 'music' | 'commercial' | 'vignette' | null;
+} => {
+    const cleanFileNameNoExt = fileName.replace(/\.[^/.]+$/, '').trim();
+    const pathParts = (relativePath || '').split('/').filter(Boolean);
+
     let artist: string | null = null;
     let album: string | null = null;
-    let titleForCompare: string;
+    let title: string = cleanFileNameNoExt;
+    let detectedType: 'music' | 'commercial' | 'vignette' | null = null;
 
-    // Use a regex that looks for space, any dash type (hyphen, en-dash, em-dash), and space.
-    const separatorMatch = cleanFileNameNoExt.match(/\s+[-–—]\s+/);
+    // 1. Check for explicit type tags in the filename first
+    const commercialPatterns = /^(SPOT|COMERCIAL|PATROCINIO|APOIO)/i;
+    const vignettePatterns = /^(VINHETA|JINGLE|TEASER|CHAMADA|TRILHA|PASSAGEM|ABERTURA|ENCERRAMENTO)/i;
+    const eventPatterns = /^(EVENTO|HORA CERTA|TEMPERATURA)/i;
 
-    if (separatorMatch && separatorMatch.index !== undefined) {
-        const splitPoint = separatorMatch.index;
-        // Artist is everything before the first valid separator. Trim it.
-        artist = cleanFileNameNoExt.substring(0, splitPoint).trim();
-        
-        // The rest is the title part.
-        const rawTitle = cleanFileNameNoExt.substring(splitPoint + separatorMatch[0].length);
-        // Clean up the title part for display/comparison.
-        const cleanTitle = rawTitle.replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim();
-        
-        // Reconstruct the full string for compatibility with other functions that expect "Artist - Title".
-        titleForCompare = `${artist} - ${cleanTitle}`;
+    const patternMatchName = cleanFileNameNoExt.replace(/[\[\]\(\)\{\}]/g, '').trim();
+
+    if (commercialPatterns.test(patternMatchName)) {
+        detectedType = 'commercial';
+        title = patternMatchName.replace(commercialPatterns, '').replace(/^#\s*/, '').replace(/\s*-\s*/, ' ').trim();
+        artist = null;
+    } else if (vignettePatterns.test(patternMatchName)) {
+        detectedType = 'vignette';
+        title = patternMatchName.replace(vignettePatterns, '').trim();
+        artist = null;
+    } else if (eventPatterns.test(patternMatchName)) {
+        detectedType = 'vignette'; // Treat events as vignettes
+        title = patternMatchName;
+        artist = null;
     } else {
-        // No separator found, the whole thing is the title.
-        artist = null; // We can't know the artist for sure.
-        titleForCompare = cleanFileNameNoExt.replace(/[_-]/g, ' ').replace(/\s+/g, ' ').trim();
+        // 2. If no tag, assume music and parse "Artist - Title"
+        detectedType = 'music';
+        let workingName = cleanFileNameNoExt
+            .replace(/\[.*?\]/g, '')
+            .replace(/\(.*?\)/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        
+        const separatorMatch = workingName.match(/\s+-\s+/);
+
+        if (separatorMatch && separatorMatch.index !== undefined) {
+            const potentialArtist = workingName.substring(0, separatorMatch.index).trim();
+            const potentialTitle = workingName.substring(separatorMatch.index + separatorMatch[0].length).trim();
+            
+            if (potentialArtist && !/^\d+$/.test(potentialArtist)) {
+                artist = potentialArtist;
+                title = potentialTitle;
+            } else {
+                title = workingName;
+            }
+        } else {
+            title = workingName;
+        }
     }
 
-    // Guess album from the immediate parent folder.
-    if (parts.length >= 2) {
-        album = parts[parts.length - 2];
+    // 3. Infer album from folder
+    if (pathParts.length >= 2) {
+        album = pathParts[pathParts.length - 2];
     }
+    
+    // 4. Final title for display
+    const displayTitle = (artist && detectedType === 'music') ? `${artist} - ${title}` : title;
 
-    return { artist, album, title: titleForCompare };
+    return { artist, album, title: displayTitle, detectedType };
 };
+
 
 /* ================================
  * ÁRVORE (FILE SYSTEM ACCESS API)
