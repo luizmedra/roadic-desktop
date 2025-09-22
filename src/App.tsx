@@ -260,8 +260,7 @@ export const App = () => {
     const playerPathRefB = useRef<string | null>(null);
     const activePlayerRef = useRef<'a' | 'b'>('a');
     const isTransitioningRef = useRef(false);
-    const silenceCheckTimeoutRef = useRef<number | null>(null);
-
+    
     const vozBrasilAudioRef = useRef<HTMLAudioElement>(null);
     const vozBrasilTimerRef = useRef<number | null>(null);
     const preVozBrasilStateRef = useRef({ wasPlaying: false, trackIndex: -1 });
@@ -1070,14 +1069,22 @@ export const App = () => {
 
     const resolvePlaylistItemType = useCallback((node: FileNode | null): PlaylistItem['type'] => {
         if (node) {
+            // Priority 1: Check by folder category. This is the most reliable method.
+            const category = findCategoryForPath(node.path);
+            if (category) {
+                if (category === 'Spots Comerciais') return 'commercial';
+                if (VIGNETTE_CATEGORIES.includes(category)) return 'vignette';
+                // If the folder is explicitly categorized as 'Músicas', we trust that over the filename.
+                if (category === 'Músicas') return 'music';
+            }
+    
+            // Priority 2: Guess from filename as a fallback.
             const metadata = extractMetadataFromPath(node.path, node.name);
             if (metadata.detectedType) {
                 return metadata.detectedType;
             }
-            const category = findCategoryForPath(node.path);
-            if (category === 'Spots Comerciais') return 'commercial';
-            if (category && VIGNETTE_CATEGORIES.includes(category)) return 'vignette';
         }
+        // Default to music if no other type can be determined.
         return 'music';
     }, [findCategoryForPath]);
 
@@ -1388,23 +1395,17 @@ export const App = () => {
         runPlayback();
     }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
 
-    // Efeito para Transições Automáticas (Crossfade e Silêncio)
+    // Efeito para Transições Automáticas (Crossfade)
     useEffect(() => {
-        if (silenceCheckTimeoutRef.current) {
-            clearTimeout(silenceCheckTimeoutRef.current);
-            silenceCheckTimeoutRef.current = null;
-        }
-
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
         if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream || isTransitioningRef.current) {
             return;
         }
-
+    
         const timeRemaining = activeAudio.duration - activeAudio.currentTime;
         const nextPlayableIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline && !track.isDuplicate);
-
-        // --- Lógica 1: Crossfade por tempo ---
+    
         if (fadeSettings.enabled && nextPlayableIndex !== -1) {
             const nextTrack = playlist[nextPlayableIndex];
             const canTransition = currentTrack?.type === 'music' && 
@@ -1417,17 +1418,17 @@ export const App = () => {
             if (canTransition && timeRemaining <= fadeSettings.overlap) {
                 console.log(`[Transition] Crossfade por tempo iniciado para: "${currentTrack?.name}"`);
                 isTransitioningRef.current = true;
-
+    
                 const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
                 const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
                 const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
                 const context = audioContextRef.current;
-
+    
                 if (!context || !inactiveAudio || !activeGain || !inactiveGain || !nextTrack.file) {
                     isTransitioningRef.current = false;
                     return;
                 }
-
+    
                 inactiveAudio.src = URL.createObjectURL(nextTrack.file);
                 inactiveAudio.currentTime = 0;
                 inactiveAudio.play().catch(console.error);
@@ -1435,15 +1436,15 @@ export const App = () => {
                 const now = context.currentTime;
                 const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
                 const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-
+    
                 activeGain.gain.cancelScheduledValues(now);
                 activeGain.gain.setValueAtTime(activeGain.gain.value, now);
                 activeGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
-
+    
                 inactiveGain.gain.cancelScheduledValues(now);
                 inactiveGain.gain.setValueAtTime(0, now);
                 inactiveGain.gain.linearRampToValueAtTime(targetVolume, now + fadeOutDuration);
-
+    
                 setTimeout(() => {
                     if (activeAudio) {
                         activeAudio.pause();
@@ -1453,38 +1454,8 @@ export const App = () => {
                     activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
                     isTransitioningRef.current = false;
                 }, fadeOutDuration * 1000);
-                return; 
+                return;
             }
-        }
-
-        // --- Lógica 2: Pulo por silêncio ---
-        if (timeRemaining < 5) { // Só verifica no final da música
-            silenceCheckTimeoutRef.current = window.setTimeout(() => {
-                const analyser = masterAnalyserNodeRef.current;
-                if (!analyser || !activeAudio || activeAudio.paused) return;
-
-                const bufferLength = analyser.frequencyBinCount;
-                const dataArray = new Uint8Array(bufferLength);
-                analyser.getByteFrequencyData(dataArray);
-                
-                let sum = 0;
-                for(let i = 0; i < bufferLength; i++) {
-                    sum += dataArray[i];
-                }
-                const averageVolume = sum / bufferLength;
-
-                const SILENCE_THRESHOLD = 2.0; // Valor empírico para volume médio baixo
-                
-                if (averageVolume < SILENCE_THRESHOLD) {
-                    const nextTrack = playlist[currentTrackIndex + 1];
-                    if (nextTrack && nextTrack.type === 'vignette') {
-                        console.log(`[Transition] Silêncio detectado, mas pulo BLOQUEADO pois a próxima faixa é uma vinheta.`);
-                        return;
-                    }
-                    console.log(`[Transition] Silêncio detectado em "${currentTrack?.name}". Pulando para a próxima.`);
-                    handleNextTrack(false);
-                }
-            }, 500);
         }
     }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, isDucking, duckingEnabled, volume]);
 
@@ -1745,7 +1716,7 @@ export const App = () => {
             if (!fileNode.file) return null;
             const duration = await getAudioDuration(fileNode.file);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
-            const itemType = metadata.detectedType || resolvePlaylistItemType(fileNode);
+            const itemType = resolvePlaylistItemType(fileNode);
             const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : itemType === 'commercial' ? `[COMERCIAL] ${fileNode.name}` : metadata.title;
             const sourceFolderPath = fileNode.path.includes('/') ? fileNode.path.substring(0, fileNode.path.lastIndexOf('/')) : fileNode.path;
     

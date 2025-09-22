@@ -29,7 +29,7 @@ const PlayerTimers = ({
             </div>
             <div className="timer-box">
                 <span className="timer-label">Restante</span>
-                <span className="timer-value digital-font">{isFinite(trackDuration) ? `-${formatDuration(trackDuration - trackCurrentTime)}` : '∞'}</span>
+                <span className="timer-value digital-font">{isFinite(trackDuration) ? formatDuration(Math.max(0, trackDuration - trackCurrentTime)) : '∞'}</span>
             </div>
             <div className="timer-box">
                 <span className="timer-label">Término da Faixa</span>
