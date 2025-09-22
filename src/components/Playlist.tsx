@@ -128,9 +128,17 @@ export const Playlist = ({
     const getItemClass = (item: PlaylistItem, index: number) => {
         let classes = 'playlist-item';
         if (item.isOffline) classes += ' offline-item';
-        if (currentTrack?.id === item.id) classes += ' playing';
-        else if (playedTracks.has(item.id) || item.isDuplicate) classes += ' played';
+
+        // Lógica de estado principal (com prioridade)
+        if (currentTrack?.id === item.id) {
+            classes += ' playing';
+        } else if (currentTrackIndex !== -1 && index === currentTrackIndex + 1 && !item.isOffline) {
+            classes += ' next-to-play';
+        } else if (playedTracks.has(item.id) || item.isDuplicate) {
+            classes += ' played';
+        }
         
+        // Lógica de tipo
         if (item.isStream) {
             classes += ' stream-item';
         } else if (item.type === 'vignette' || item.transient || item.isSnippet) {
@@ -146,7 +154,10 @@ export const Playlist = ({
         }
         
         if (item.type === 'event_placeholder') classes += ' placeholder vignette-item';
+        
+        // Lógica de interação
         if (dropTargetIndex === index) classes += ' drop-target';
+        
         return classes;
     };
 

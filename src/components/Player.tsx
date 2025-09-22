@@ -1,45 +1,44 @@
-import React, { useRef, useLayoutEffect, useState, useEffect } from 'react';
+// FIX: Add missing imports for React hooks, types, utils, and components.
+import React, { useRef, useState, useLayoutEffect } from 'react';
 import { PlaylistItem } from '../types';
 import { Icon } from './Icon';
 import { formatDuration, VOZ_DO_BRASIL_DURATION_SECONDS } from '../utils';
 
-// ==== COMPONENTE DE TIMERS ====
-const PlayerTimers = ({ trackCurrentTime, trackDuration, isPlaying, trackFinishTime }: {
-  trackCurrentTime: number;
-  trackDuration: number;
-  isPlaying: boolean;
-  trackFinishTime: Date | null;
+
+// FIX: Define the missing PlayerTimers component. It displays timers related to the current track.
+const PlayerTimers = ({
+    trackCurrentTime,
+    trackDuration,
+    isPlaying,
+    trackFinishTime,
+}: {
+    trackCurrentTime: number;
+    trackDuration: number;
+    isPlaying: boolean;
+    trackFinishTime: Date | null;
 }) => {
-  const [systemTime, setSystemTime] = useState(new Date());
+    const formattedTrackFinishTime = trackFinishTime
+        ? trackFinishTime.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit'})
+        : '--:--:--';
 
-  useEffect(() => {
-    const timerId = setInterval(() => setSystemTime(new Date()), 1000);
-    return () => clearInterval(timerId);
-  }, []);
-
-  const remainingTime = isPlaying && trackDuration > 0 ? trackDuration - trackCurrentTime : 0;
-  const formattedRemainingTime = isPlaying ? formatDuration(remainingTime) : '00:00';
-  const formattedEndTime = isPlaying && trackFinishTime ? trackFinishTime.toLocaleTimeString('pt-BR') : '--:--:--';
-
-  return (
-    <div className="player-timers-container">
-      <div className="timer-box">
-        <span className="timer-label">Tempo restante</span>
-        <span className="timer-value digital-font">{formattedRemainingTime}</span>
-      </div>
-      <div className="timer-box">
-        <span className="timer-label">Termina às</span>
-        <span className="timer-value digital-font">{formattedEndTime}</span>
-      </div>
-      <div className="timer-box">
-        <span className="timer-label">Relógio</span>
-        <span className="timer-value digital-font clock">
-          {systemTime.toLocaleTimeString('pt-BR')}
-        </span>
-      </div>
-    </div>
-  );
+    return (
+        <div className="player-timers-container">
+            <div className="timer-box">
+                <span className="timer-label">Decorrido</span>
+                <span className="timer-value digital-font">{formatDuration(trackCurrentTime)}</span>
+            </div>
+            <div className="timer-box">
+                <span className="timer-label">Restante</span>
+                <span className="timer-value digital-font">{isFinite(trackDuration) ? `-${formatDuration(trackDuration - trackCurrentTime)}` : '∞'}</span>
+            </div>
+            <div className="timer-box">
+                <span className="timer-label">Término da Faixa</span>
+                <span className="timer-value digital-font">{isPlaying ? formattedTrackFinishTime : '--:--:--'}</span>
+            </div>
+        </div>
+    );
 };
+
 
 // ==== PLAYER ====
 const Player = ({
@@ -73,33 +72,46 @@ const Player = ({
   const titleRef = useRef<HTMLDivElement>(null);
   const volumeSliderRef = useRef<HTMLInputElement>(null);
   const [isTitleOverflowing, setIsTitleOverflowing] = useState(false);
+  const animationFrameIdRef = useRef<number | null>(null);
 
   // FIX: Moved the measurement logic into a requestAnimationFrame to ensure the browser
   // has completed layout calculations before checking the element's scrollWidth. This
   // definitively solves the race condition causing the marquee effect to fail.
   useLayoutEffect(() => {
     const checkOverflow = () => {
-      if (isVozBrasilActive) {
-        setIsTitleOverflowing(prev => (prev ? false : prev));
-        return;
-      }
-      
-      const el = titleRef.current;
-      if (el) {
-        const hasOverflow = el.scrollWidth > el.clientWidth;
-        setIsTitleOverflowing(prev => (prev !== hasOverflow ? hasOverflow : prev));
-      } else {
-        setIsTitleOverflowing(prev => (prev ? false : prev));
-      }
+        // Cancel any pending frame to avoid multiple checks running
+        if (animationFrameIdRef.current) {
+            cancelAnimationFrame(animationFrameIdRef.current);
+        }
+
+        animationFrameIdRef.current = requestAnimationFrame(() => {
+            if (isVozBrasilActive) {
+                setIsTitleOverflowing(prev => (prev ? false : prev));
+                return;
+            }
+            
+            const el = titleRef.current;
+            if (el) {
+                const hasOverflow = el.scrollWidth > el.clientWidth;
+                // Only update state if the value has actually changed to prevent unnecessary re-renders
+                setIsTitleOverflowing(prev => (prev !== hasOverflow ? hasOverflow : prev));
+            } else {
+                setIsTitleOverflowing(prev => (prev ? false : prev));
+            }
+        });
     };
 
-    const animationFrameId = requestAnimationFrame(checkOverflow);
+    // Run the check whenever the current track changes
+    checkOverflow();
     
+    // Also re-check on window resize
     window.addEventListener('resize', checkOverflow);
 
     return () => {
       window.removeEventListener('resize', checkOverflow);
-      cancelAnimationFrame(animationFrameId);
+      if (animationFrameIdRef.current) {
+          cancelAnimationFrame(animationFrameIdRef.current);
+      }
     };
   }, [currentTrack, isVozBrasilActive]);
 

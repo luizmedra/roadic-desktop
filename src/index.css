@@ -14,6 +14,11 @@
     --bg-playing-item-dark: rgba(250, 204, 21, 0.15);
     --accent-yellow-border-light: #F59E0B;
     --accent-yellow-border-dark: #FBBF24;
+    
+    /* Cores globais para o item em reprodução, garantindo consistência entre temas */
+    --global-playing-bg: #423d0f;
+    --global-playing-border: #facc15;
+    --global-playing-text: #fefce8;
 
     /* DEFAULT THEME: ROADIC PADRÃO (DARK) */
     --bg-primary: #0D1B2A;       /* Deep blue, almost navy */
@@ -1082,9 +1087,15 @@ button:disabled, input:disabled, select:disabled {
 .playlist-item:hover { background-color: var(--bg-tertiary); }
 
 .playlist-item.playing {
-    background-color: var(--player-yellow);
-    border-left-color: var(--accent-yellow-border);
+    background-color: var(--global-playing-bg);
+    border-left-color: var(--global-playing-border);
+    color: var(--global-playing-text);
     font-weight: 600;
+}
+
+.playlist-item.playing:hover {
+    background-color: var(--global-playing-bg); /* Manter a cor de fundo */
+    filter: brightness(1.2); /* Adicionar brilho para feedback */
 }
 
 .playlist-item.played {
@@ -1124,6 +1135,16 @@ button:disabled, input:disabled, select:disabled {
     color: #a855f7;
 }
 
+/* NOVO: Destaque para a próxima música a tocar, com estilo mais incisivo e prioridade correta */
+.playlist-item.next-to-play {
+    background-color: rgba(96, 165, 250, 0.15); /* Fundo azul claro sutil mas visível */
+    border-left: 3px solid #60a5fa; /* Borda azul clara bem definida */
+}
+
+.playlist-item.next-to-play:hover {
+    background-color: rgba(96, 165, 250, 0.25);
+    border-left-color: #93c5fd; /* Borda um pouco mais clara no hover */
+}
 
 .playlist-item.stream-item .track-play-icon {
     color: var(--accent-pink);
