@@ -74,35 +74,32 @@ const Player = ({
   const volumeSliderRef = useRef<HTMLInputElement>(null);
   const [isTitleOverflowing, setIsTitleOverflowing] = useState(false);
 
-  // FIX: Rewrote the effect to prevent an infinite re-render loop.
-  // It now safely checks for title overflow only when necessary.
+  // FIX: Moved the measurement logic into a requestAnimationFrame to ensure the browser
+  // has completed layout calculations before checking the element's scrollWidth. This
+  // definitively solves the race condition causing the marquee effect to fail.
   useLayoutEffect(() => {
     const checkOverflow = () => {
       if (isVozBrasilActive) {
-        setIsTitleOverflowing(prev => (prev ? false : prev)); // Only update if needed
+        setIsTitleOverflowing(prev => (prev ? false : prev));
         return;
       }
       
       const el = titleRef.current;
       if (el) {
         const hasOverflow = el.scrollWidth > el.clientWidth;
-        // This is the key to preventing the loop: only set state if the value has changed.
         setIsTitleOverflowing(prev => (prev !== hasOverflow ? hasOverflow : prev));
       } else {
-        setIsTitleOverflowing(prev => (prev ? false : prev)); // Only update if needed
+        setIsTitleOverflowing(prev => (prev ? false : prev));
       }
     };
 
-    // Check after a short delay to allow the DOM to render the new title.
-    const timeoutId = setTimeout(checkOverflow, 150);
+    const animationFrameId = requestAnimationFrame(checkOverflow);
     
-    // Also check on window resize.
     window.addEventListener('resize', checkOverflow);
 
-    // Cleanup function.
     return () => {
-      clearTimeout(timeoutId);
       window.removeEventListener('resize', checkOverflow);
+      cancelAnimationFrame(animationFrameId);
     };
   }, [currentTrack, isVozBrasilActive]);
 
