@@ -17,7 +17,7 @@ export const EncoderEditorModal = ({
         id: existingEncoder?.id || `enc_${Date.now()}`,
         name: 'Novo Codificador', enabled: true, status: 'inactive', statusMessage: 'Desativado',
         serverType: 'icecast2', address: '', port: 8000, mountOrSid: '/', password: '',
-        codec: 'mp3', bitrate: 128, sampleRate: 44100, channels: 'stereo',
+        codec: 'mp3', bitrate: 96, sampleRate: 44100, channels: 'stereo',
         stationName: '', stationDescription: '', stationGenre: '', stationUrl: ''
     };
     

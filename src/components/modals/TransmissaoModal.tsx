@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Encoder } from '../../types';
 import { Icon } from '../Icon';
 import { VUMeter } from './VUMeter';
@@ -26,6 +26,17 @@ export const TransmissaoModal = ({
     const [isEditorOpen, setIsEditorOpen] = useState(false);
     const [editingEncoder, setEditingEncoder] = useState<Encoder | null>(null);
     const [selectedEncoderId, setSelectedEncoderId] = useState<string | null>(null);
+    
+    // Estado local para prevenir loops
+    const [localBroadcasting, setLocalBroadcasting] = useState(isBroadcasting);
+    const [isToggling, setIsToggling] = useState(false);
+
+    // Sincroniza estado local com o prop
+    useEffect(() => {
+        if (!isToggling) {
+            setLocalBroadcasting(isBroadcasting);
+        }
+    }, [isBroadcasting, isToggling]);
 
     // When the modal opens, if there's no selected encoder but there are encoders, select the first one.
     useEffect(() => {
@@ -33,6 +44,28 @@ export const TransmissaoModal = ({
             setSelectedEncoderId(encoders[0].id);
         }
     }, [isOpen, encoders, selectedEncoderId]);
+
+    // Função para toggle com proteção contra loops
+    const handleToggleBroadcast = useCallback((checked: boolean) => {
+        if (isToggling) return; // Previne calls simultâneos
+        
+        console.log(`[TransmissaoModal] Toggle solicitado: ${checked}`);
+        setIsToggling(true);
+        setLocalBroadcasting(checked);
+        
+        try {
+            onToggleBroadcast(checked);
+        } catch (error) {
+            console.error('[TransmissaoModal] Erro no toggle:', error);
+            // Reverte estado local em caso de erro
+            setLocalBroadcasting(!checked);
+        }
+        
+        // Libera o lock após um delay
+        setTimeout(() => {
+            setIsToggling(false);
+        }, 500);
+    }, [onToggleBroadcast, isToggling]);
 
     const handleSaveEncoder = (encoder: Encoder) => {
         setEncoders(prev => {
@@ -96,7 +129,14 @@ export const TransmissaoModal = ({
                     <div className="transmissao-body">
                          <div className="transmissao-master-control">
                             <label className="checkbox-label">
-                                <input type="checkbox" checked={isBroadcasting} onChange={e => onToggleBroadcast(e.target.checked)} /> Ativar Transmissão
+                                <input 
+                                    type="checkbox" 
+                                    checked={localBroadcasting} 
+                                    onChange={e => handleToggleBroadcast(e.target.checked)}
+                                    disabled={isToggling}
+                                /> 
+                                Ativar Transmissão
+                                {isToggling && <span style={{marginLeft: '10px', fontSize: '12px', opacity: 0.7}}>Processando...</span>}
                             </label>
                         </div>
                         

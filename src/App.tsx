@@ -277,6 +277,9 @@ export const App = () => {
     const broadcastMixBusRef = useRef<GainNode | null>(null);
     const monitorMixBusRef = useRef<GainNode | null>(null);
     
+    // NOVO: Nó para mixar estéreo para mono para o encoder
+    const stereoToMonoMixerRef = useRef<GainNode | null>(null);
+
     const monitorPlayerGainNodeRefA = useRef<GainNode | null>(null);
     const monitorPlayerGainNodeRefB = useRef<GainNode | null>(null);
     const monitorCartwallGainNodeRef = useRef<GainNode | null>(null);
@@ -340,7 +343,19 @@ export const App = () => {
         const broadcastMixBus = context.createGain();
         broadcastMixBus.gain.value = 1.0;
         broadcastMixBusRef.current = broadcastMixBus;
-        dspChainOut.connect(broadcastMixBus);
+        
+        // NOVO: Nó para mixar estéreo para mono antes de ir para o broadcast bus
+        // LameJS espera entrada mono, então garantimos isso aqui.
+        const stereoToMonoMixer = context.createGain();
+        // A "mixagem" é feita implicitamente conectando ambas as saídas do splitter a este único nó de ganho.
+        // No entanto, para um controle adequado, o ideal é usar um ChannelSplitter e ChannelMerger.
+        // A forma mais simples e compatível é tratar o áudio como mono desde a fonte, se possível,
+        // mas para garantir, vamos rotear o broadcast bus através de um nó que assegura o sinal mono.
+        // O AudioWorkletProcessor fará a mixagem final.
+        stereoToMonoMixerRef.current = stereoToMonoMixer;
+        dspChainOut.connect(stereoToMonoMixer);
+        stereoToMonoMixer.connect(broadcastMixBus);
+
 
         const monitorMixBus = context.createGain();
         monitorMixBus.gain.value = 1.0;
@@ -2550,60 +2565,66 @@ export const App = () => {
         }
     };
     
-    // --- NOVA LÓGICA DE TRANSMISSÃO ---
     const handleToggleBroadcast = useCallback(async (activate: boolean) => {
+        console.log(`[App] handleToggleBroadcast chamado: ${activate}`);
+        
         const activeEncoder = encoders.find(e => e.enabled);
     
-        // Parar a transmissão
         if (!activate || !activeEncoder) {
-            if (isBroadcasting) {
-                console.log('[Broadcast] Stopping...');
-                if (window.electron) {
-                    window.electron.stopStreaming();
-                } else {
-                     console.error("[Broadcast] Electron API bridge ('window.electron') not found. Cannot stop streaming.");
-                }
-                setIsBroadcasting(false);
+            if (window.electron) {
+                window.electron.stopStreaming();
             }
+            setIsBroadcasting(false);
             if (audioWorkletNodeRef.current) {
                 audioWorkletNodeRef.current.port.onmessage = null;
                 audioWorkletNodeRef.current.disconnect();
                 audioWorkletNodeRef.current = null;
-                console.log('[Broadcast] AudioWorklet disconnected.');
             }
             return;
         }
     
-        // Iniciar a transmissão
-        if (isBroadcasting) return;
+        if (isBroadcasting) {
+            console.log('[Broadcast] Já está transmitindo, ignorando.');
+            return;
+        }
         
-        // FIX: Adiciona uma verificação de segurança para garantir que window.electron existe.
         if (!window.electron) {
-            console.error("[Broadcast] Electron API bridge ('window.electron') not found. Streaming cannot start.");
+            console.error("[Broadcast] Electron API bridge ('window.electron') not found.");
             setConfirmation({
                 title: "Erro de Comunicação",
-                message: "A ponte de comunicação com o núcleo da aplicação não foi encontrada (window.electron). A transmissão não pode ser iniciada.",
+                message: "A ponte com o núcleo da aplicação (window.electron) não foi encontrada.",
                 isAlert: true,
                 onConfirm: () => setConfirmation(null),
             });
             return;
         }
-
-        console.log('[Broadcast] Activating for encoder:', activeEncoder.name);
+    
+        console.log('[Broadcast] Ativando para encoder:', activeEncoder.name);
         ensureAudioContext();
         const context = audioContextRef.current;
         const broadcastBus = broadcastMixBusRef.current;
     
         if (!context || !broadcastBus) {
-            setConfirmation({ title: "Erro de Áudio", message: "O motor de áudio não está pronto.", isAlert: true, onConfirm: () => setConfirmation(null) });
+            setConfirmation({ title: "Erro de Áudio", message: "Motor de áudio não pronto.", isAlert: true, onConfirm: () => setConfirmation(null) });
             return;
         }
         if (context.state === 'suspended') await context.resume();
     
         try {
-            await context.audioWorklet.addModule('/encoder-processor.js');
+            // NOVO: Carrega o código do LameJS antes de adicionar o módulo.
+            const response = await fetch('/lame.min.js');
+            if (!response.ok) {
+                throw new Error(`Falha ao carregar lame.min.js: ${response.statusText}`);
+            }
+            const lamejsCode = await response.text();
+            console.log('[Broadcast] LameJS carregado no main thread.');
+
+            await context.audioWorklet.addModule('encoder-processor.js');
+            console.log('[Broadcast] Módulo AudioWorklet adicionado.');
+
             const workletNode = new AudioWorkletNode(context, 'encoder-processor', {
                 processorOptions: {
+                    lamejsCode, // Injeta o código do LameJS
                     bitrate: activeEncoder.bitrate,
                     sampleRate: context.sampleRate,
                 }
@@ -2612,35 +2633,35 @@ export const App = () => {
     
             workletNode.port.onmessage = (event) => {
                 const msg = event.data;
-                if (msg.type === 'data') {
-                    if (window.electron) {
-                        window.electron.sendStreamData(msg.data);
-                    }
-                } else if (msg.type === 'error') {
-                    console.error('[AudioWorklet Error]', msg.message);
-                    handleToggleBroadcast(false);
+                if (msg.type === 'data' && msg.data.length > 0 && window.electron) {
+                    window.electron.sendStreamData(msg.data);
+                } else if (msg.type === 'error' || msg.type === 'log') {
+                    console.log(`[AudioWorklet] ${msg.type.toUpperCase()}:`, msg.message);
                 }
             };
             
+            // Conecta a fonte de áudio final (que pode ser estéreo) ao worklet.
+            // O worklet agora é responsável por mixar para mono.
             broadcastBus.connect(workletNode);
-            console.log('[Broadcast] AudioWorklet connected to broadcast bus.');
+            
+            console.log('[Broadcast] AudioWorklet conectado ao broadcast bus.');
             
             window.electron.startStreaming(activeEncoder);
             setIsBroadcasting(true);
     
         } catch (err) {
-            console.error("[Broadcast] Failed to setup AudioWorklet:", err);
+            console.error("[Broadcast] Falha ao configurar AudioWorklet:", err);
             const errorMessage = err instanceof Error ? err.message : String(err);
             setConfirmation({
                 title: "Erro de Transmissão",
-                message: `Não foi possível iniciar o codificador de áudio. Erro: ${errorMessage}`,
+                message: `Não foi possível iniciar o codificador. Erro: ${errorMessage}`,
                 isAlert: true,
                 onConfirm: () => setConfirmation(null),
             });
             setIsBroadcasting(false);
         }
     }, [encoders, isBroadcasting, ensureAudioContext]);
-    
+
     // Efeito para lidar com o status vindo do processo principal
     useEffect(() => {
         if (!window.electron) {
@@ -2660,6 +2681,7 @@ export const App = () => {
                 ));
             }
 
+            // Apenas desativa o broadcasting se o status for erro ou inativo
             if ((status === 'error' || status === 'inactive') && isBroadcasting) {
                 handleToggleBroadcast(false);
             }

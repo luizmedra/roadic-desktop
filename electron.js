@@ -1,230 +1,331 @@
-import { app, BrowserWindow, dialog, Menu } from 'electron';
+// electron.js - Versão Final com Logs Limpos e Keep-Alive Inteligente
+import { app, BrowserWindow, dialog, Menu, ipcMain } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { WebSocketServer } from 'ws';
 import net from 'net';
 
-// ES Module equivalents of __filename and __dirname
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-function startProxyServer() {
-  const wss = new WebSocketServer({ port: 8080 });
+let mainWindow = null;
+let tcpSocket = null;
+let streamReady = false;
+let bufferQueue = [];
+let currentConfig = null;
+let isManualStop = false;
+let keepAliveTimeout = null;
+let bytesStreamedTotal = 0;
+let lastLogTime = 0;
 
-  wss.on('listening', () => {
-    console.log('[Proxy] Servidor WebSocket está escutando na porta 8080');
-  });
+// Frame MP3 de silêncio válido para manter a conexão viva se não houver áudio.
+const MP3_SILENCE_FRAME = Buffer.from([
+    0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+]);
 
-  wss.on('error', (err) => {
-    console.error('[Proxy] Erro no Servidor WebSocket:', err);
-    dialog.showErrorBox(
-      'Erro no Servidor Proxy',
-      `Não foi possível iniciar o proxy interno na porta 8080. Verifique se a porta está em uso.\n\nDetalhes: ${err.message}`
-    );
-  });
-
-  wss.on('connection', ws => {
-    console.log('[Proxy] Cliente do frontend conectado ao proxy.');
-    let tcpSocket = null;
-    let isStreaming = false;
-
-    const cleanup = (reason) => {
-      if (tcpSocket) {
-        console.log(`[Proxy] Fechando conexão TCP com servidor de streaming. Razão: ${reason}`);
-        tcpSocket.destroy();
-        tcpSocket = null;
-      }
-      isStreaming = false;
-    };
-
-    ws.on('message', message => {
-      // A primeira mensagem DEVE ser um objeto de configuração JSON
-      if (!isStreaming) {
-        let config;
-        try {
-          config = JSON.parse(message.toString());
-        } catch (e) {
-          console.error('[Proxy] Primeira mensagem inválida (não é JSON). Fechando conexão.');
-          ws.close();
-          return;
-        }
-
-        if (config.type !== 'headers' || !config.data) {
-          console.error(`[Proxy] Esperava a primeira mensagem como 'headers', recebeu '${config.type}'. Fechando.`);
-          ws.close();
-          return;
-        }
-        
-        const data = config.data;
-        console.log(`[Proxy] Configuração recebida. Conectando a ${data.serverType} em ${data.address}:${data.port}`);
-
-        tcpSocket = new net.Socket();
-        tcpSocket.setTimeout(8000); // Timeout de 8 segundos
-
-        tcpSocket.connect(data.port, data.address, () => {
-          tcpSocket.setTimeout(0); // Limpa o timeout
-          console.log('[Proxy] Conexão TCP estabelecida com o servidor de streaming.');
-          
-          let headers = '';
-          const sourcePassword = data.password || '';
-          
-          if (data.serverType === 'icecast2') {
-            const auth = Buffer.from(`source:${sourcePassword}`).toString('base64');
-            headers = [
-              `SOURCE ${data.mountOrSid} ICE/1.0`,
-              'Content-Type: audio/mpeg',
-              `Authorization: Basic ${auth}`,
-              'User-Agent: ROADIC Automation',
-              `ice-name: ${data.stationName || 'ROADIC Radio'}`,
-              `ice-genre: ${data.stationGenre || 'Various'}`,
-              `ice-url: ${data.stationUrl || 'https://roadic.com'}`,
-              'ice-pub: 1',
-              `ice-br: ${data.bitrate}`,
-            ].join('\r\n') + '\r\n\r\n';
-          } else if (data.serverType === 'shoutcast1') {
-            // SHOUTcast v1 usa a senha diretamente, sem "SOURCE" ou autenticação Basic
-            headers = [
-              sourcePassword,
-              'Content-Type: audio/mpeg',
-              `icy-name:${data.stationName || 'ROADIC Radio'}`,
-              `icy-genre:${data.stationGenre || 'Various'}`,
-              `icy-url:${data.stationUrl || 'https://roadic.com'}`,
-              'icy-pub:1',
-              `icy-br:${data.bitrate}`,
-            ].join('\r\n') + '\r\n\r\n';
-          } else { // shoutcast2
-             // SHOUTcast v2 é parecido com Icecast, mas usa HTTP/1.0
-             const auth = Buffer.from(`source:${sourcePassword}`).toString('base64');
-             headers = [
-              `SOURCE ${data.mountOrSid || '/'} HTTP/1.0`,
-              'Content-Type: audio/mpeg',
-              `Authorization: Basic ${auth}`,
-              'User-Agent: ROADIC Automation',
-              `ice-name: ${data.stationName || 'ROADIC Radio'}`,
-              `ice-genre: ${data.stationGenre || 'Various'}`,
-              `ice-url: ${data.stationUrl || 'https://roadic.com'}`,
-              'ice-pub: 1',
-              `ice-br: ${data.bitrate}`,
-             ].join('\r\n') + '\r\n\r\n';
-          }
-          
-          tcpSocket.write(headers);
-        });
-
-        tcpSocket.on('data', (responseData) => {
-          const responseStr = responseData.toString().trim();
-          console.log(`[Proxy] Resposta do servidor de streaming: ${responseStr}`);
-          // Verifica por respostas de sucesso padrão de ambos Icecast e SHOUTcast
-          if (responseStr.toUpperCase().includes('OK') || responseStr.toUpperCase().includes('HTTP/1.0 200 OK')) {
-            console.log('[Proxy] Handshake bem-sucedido. Pronto para dados de áudio.');
-            isStreaming = true;
-          } else {
-            console.error('[Proxy] Servidor de streaming rejeitou a conexão.');
-            if(ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'proxy_error', message: 'Servidor recusou a conexão. Verifique os dados (senha, ponto de montagem, etc).' }));
-            cleanup('Handshake falhou');
-            ws.close();
-          }
-        });
-
-        tcpSocket.on('timeout', () => {
-          console.error('[Proxy] Timeout na conexão TCP.');
-          if(ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'proxy_error', message: 'Timeout: O servidor de streaming não respondeu.' }));
-          cleanup('Timeout');
-          ws.close();
-        });
-
-        tcpSocket.on('error', (err) => {
-          console.error('[Proxy] Erro no socket TCP:', err.message);
-          if(ws.readyState === ws.OPEN) ws.send(JSON.stringify({ type: 'proxy_error', message: `Erro de conexão: ${err.code || err.message}` }));
-          cleanup('Erro TCP');
-          ws.close();
-        });
-
-        tcpSocket.on('close', () => {
-          console.log('[Proxy] Conexão TCP fechada pelo servidor.');
-          cleanup('TCP Fechado');
-          ws.close();
-        });
-
-      } else {
-        // Se já estivermos transmitindo, encaminha os dados binários
-        if (isStreaming && tcpSocket && tcpSocket.writable) {
-          tcpSocket.write(message);
-        }
-      }
-    });
-
-    ws.on('close', () => {
-      console.log('[Proxy] Cliente do frontend desconectado.');
-      cleanup('WebSocket Fechado');
-    });
-
-    ws.on('error', (err) => {
-      console.error('[Proxy] Erro no WebSocket do cliente:', err.message);
-      cleanup('Erro no WebSocket');
-    });
-  });
+function resetStreamingState() {
+    streamReady = false;
+    bufferQueue = [];
+    bytesStreamedTotal = 0;
+    lastLogTime = 0;
+    if (keepAliveTimeout) {
+        clearTimeout(keepAliveTimeout);
+        keepAliveTimeout = null;
+    }
 }
 
 function createWindow() {
-  const mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
-    minWidth: 1200,
-    minHeight: 720,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      // Habilita o AudioWorklet em ambientes inseguros (localhost) para desenvolvimento
-      webSecurity: false 
-    },
-    icon: path.join(__dirname, 'build/icon.ico')
-  });
-
-  if (app.isPackaged) {
-    mainWindow.loadFile(path.join(__dirname, 'dist/index.html'));
-  } else {
-    mainWindow.loadURL('http://localhost:5173');
-    mainWindow.webContents.openDevTools();
-  }
-  
-  Menu.setApplicationMenu(null);
-
-  mainWindow.on('close', (e) => {
-    const choice = dialog.showMessageBoxSync(mainWindow, {
-      type: 'question',
-      buttons: ['Sim', 'Não'],
-      defaultId: 1,
-      title: 'Confirmar Saída',
-      message: 'Você tem certeza que deseja fechar o ROADIC Automation?',
-      cancelId: 1,
+    mainWindow = new BrowserWindow({
+        width: 1400,
+        height: 900,
+        minWidth: 1200,
+        minHeight: 720,
+        webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            webSecurity: false,
+            preload: path.join(__dirname, 'preload.js'),
+        },
+        icon: path.join(__dirname, 'build/icon.ico'),
     });
-    
-    if (choice === 1) {
-      e.preventDefault();
+
+    if (app.isPackaged) {
+        mainWindow.loadFile(path.join(__dirname, 'dist/index.html'));
+    } else {
+        mainWindow.loadURL('http://localhost:5173');
+        mainWindow.webContents.openDevTools();
     }
-  });
+
+    Menu.setApplicationMenu(null);
+
+    mainWindow.on('close', (e) => {
+        const choice = dialog.showMessageBoxSync(mainWindow, {
+            type: 'question',
+            buttons: ['Sim', 'Não'],
+            defaultId: 1,
+            title: 'Confirmar Saída',
+            message: 'Você tem certeza que deseja fechar o ROADIC Automation?',
+            cancelId: 1,
+        });
+        if (choice === 1) e.preventDefault();
+    });
 }
 
-// Permite que o Electron carregue conteúdo de HTTP no ambiente de desenvolvimento
+function stopStreaming(userTriggered = false) {
+    console.log(`[Electron] Parando streaming (Manual: ${userTriggered})`);
+    isManualStop = userTriggered;
+
+    if (userTriggered) {
+        currentConfig = null;
+    }
+
+    if (tcpSocket) {
+        const s = tcpSocket;
+        tcpSocket = null; // Evita chamadas recursivas
+        try {
+            s.removeAllListeners();
+            s.end(() => s.destroy());
+        } catch (e) {
+            console.log('[Electron] Erro (menor) ao fechar socket:', e.message);
+        }
+    }
+
+    resetStreamingState();
+
+    if (mainWindow) {
+        mainWindow.webContents.send('streaming-status', {
+            status: 'inactive',
+            message: userTriggered ? 'Streaming parado' : 'Conexão perdida'
+        });
+    }
+}
+
+// Keep-alive inteligente: envia silêncio apenas se não houver dados por um tempo.
+function scheduleKeepAlive() {
+    if (keepAliveTimeout) clearTimeout(keepAliveTimeout);
+
+    keepAliveTimeout = setTimeout(() => {
+        if (tcpSocket && tcpSocket.writable && streamReady && !isManualStop) {
+            try {
+                tcpSocket.write(MP3_SILENCE_FRAME);
+                bytesStreamedTotal += MP3_SILENCE_FRAME.length;
+                
+                // Reagenda o próximo keep-alive
+                scheduleKeepAlive();
+            } catch (e) {
+                console.error('[Electron] Erro no envio do keep-alive:', e.message);
+            }
+        }
+    }, 200); // Envia silêncio após 200ms sem dados reais.
+}
+
+
+function startStreaming(config) {
+    console.log(`[Electron] Iniciando conexão para: ${config.address}:${config.port}${config.mountOrSid}`);
+    
+    isManualStop = false;
+    currentConfig = { ...config };
+
+    if (tcpSocket) {
+        console.log('[Electron] Havia um socket antigo, limpando antes de conectar.');
+        stopStreaming(false);
+    }
+    
+    resetStreamingState();
+
+    const sock = new net.Socket();
+    tcpSocket = sock;
+
+    sock.setTimeout(15000);
+    sock.setNoDelay(true);
+
+    if (mainWindow) {
+        mainWindow.webContents.send('streaming-status', {
+            status: 'connecting',
+            message: 'Conectando...'
+        });
+    }
+
+    sock.connect(config.port, config.address, () => {
+        if (sock !== tcpSocket || isManualStop) return;
+        sock.setTimeout(0); // Desativa timeout após conexão
+        console.log('[Electron] Conexão TCP estabelecida, enviando headers.');
+
+        let auth;
+        let sourceCommand;
+        
+        // Adapta o header para o tipo de servidor
+        if (config.serverType === 'shoutcast1') {
+            auth = `${config.password}\r\n`;
+            sourceCommand = `Content-Type: audio/mpeg\r\n` +
+                          `icy-name:${config.stationName || 'ROADIC Radio'}\r\n` +
+                          `icy-genre:${config.stationGenre || 'Various'}\r\n` +
+                          `icy-pub:1\r\n` +
+                          `icy-br:${config.bitrate || 128}\r\n\r\n`;
+            sock.write(auth);
+            sock.write(sourceCommand);
+        } else { // Icecast 2 and Shoutcast 2
+            auth = Buffer.from(`source:${config.password}`).toString('base64');
+            sourceCommand = [
+                `SOURCE ${config.mountOrSid || '/'} HTTP/1.0`,
+                `Authorization: Basic ${auth}`,
+                'Content-Type: audio/mpeg',
+                'User-Agent: ROADIC-Stream/1.0',
+                `ice-name: ${config.stationName || 'ROADIC Radio'}`,
+                `ice-genre: ${config.stationGenre || 'Various'}`,
+                `ice-br: ${config.bitrate || 128}`,
+                'ice-public: 1',
+                '', ''
+            ].join('\r\n');
+            sock.write(sourceCommand);
+        }
+    });
+
+    let handshakeComplete = false;
+    let responseBuffer = '';
+
+    sock.on('data', (buf) => {
+        if (sock !== tcpSocket || isManualStop) return;
+        
+        responseBuffer += buf.toString();
+
+        if (!handshakeComplete) {
+            // Verifica se a resposta HTTP completa foi recebida
+            if (responseBuffer.includes('\r\n\r\n') || responseBuffer.includes('OK\r\n') || responseBuffer.includes('OK2\r\n')) {
+                if (/200 OK/i.test(responseBuffer) || /OK2/i.test(responseBuffer)) {
+                    console.log('[Electron] ✅ Handshake bem-sucedido com o servidor.');
+                    handshakeComplete = true;
+                    streamReady = true;
+
+                    if (mainWindow) {
+                        mainWindow.webContents.send('streaming-status', {
+                            status: 'active',
+                            message: '🔴 AO VIVO - Transmitindo'
+                        });
+                    }
+
+                    if (bufferQueue.length > 0) {
+                        console.log(`[Electron] Enviando ${bufferQueue.length} chunks de áudio do buffer inicial.`);
+                        for (const chunk of bufferQueue) {
+                            if (tcpSocket && tcpSocket.writable) tcpSocket.write(chunk);
+                        }
+                        bufferQueue = [];
+                    }
+                    
+                    // Inicia o ciclo do keep-alive
+                    scheduleKeepAlive();
+
+                } else {
+                    console.error('[Electron] ❌ Falha no handshake:', responseBuffer);
+                    mainWindow.webContents.send('streaming-status', {
+                        status: 'error',
+                        message: 'Acesso negado ou erro do servidor'
+                    });
+                    stopStreaming(true);
+                }
+            }
+        }
+    });
+
+    sock.on('timeout', () => {
+        if (sock !== tcpSocket || isManualStop) return;
+        console.error('[Electron] ⏰ Timeout na conexão.');
+        sock.destroy(new Error('Connection timed out'));
+    });
+
+    sock.on('error', (err) => {
+        if (sock !== tcpSocket || isManualStop) return;
+        console.error('[Electron] ❌ Erro de Socket:', err.message);
+    });
+
+    sock.on('close', () => {
+        console.log(`[Electron] 🔌 Conexão fechada.`);
+        
+        if (isManualStop) return;
+        
+        if (sock === tcpSocket) {
+            tcpSocket = null;
+            resetStreamingState();
+
+            // Só tenta reconectar se o handshake foi completado
+            if (handshakeComplete && currentConfig) {
+                console.log('[Electron] Conexão perdida após handshake. Tentando reconectar em 5 segundos...');
+                setTimeout(() => {
+                    if (!isManualStop && currentConfig) {
+                        startStreaming(currentConfig);
+                    }
+                }, 5000);
+            } else if (mainWindow) {
+                 mainWindow.webContents.send('streaming-status', { 
+                    status: 'error', 
+                    message: 'Falha ao conectar' 
+                });
+            }
+        }
+    });
+}
+
+// IPC Handlers
+ipcMain.on('start-streaming', (_event, config) => {
+    startStreaming(config);
+});
+
+ipcMain.on('stop-streaming', () => {
+    stopStreaming(true);
+});
+
+ipcMain.on('stream-data', (_event, data) => {
+    if (isManualStop || !tcpSocket) return;
+
+    const buffer = Buffer.isBuffer(data) ? data : Buffer.from(data);
+
+    if (!streamReady) {
+        if (bufferQueue.length < 100) bufferQueue.push(buffer);
+        return;
+    }
+
+    try {
+        if (tcpSocket.writable) {
+            tcpSocket.write(buffer);
+            bytesStreamedTotal += buffer.length;
+            
+            // Log de estatísticas a cada 30 segundos
+            const now = Date.now();
+            if (now - lastLogTime > 30000) {
+                const mbStreamed = (bytesStreamedTotal / 1024 / 1024).toFixed(2);
+                console.log(`[Electron] Streaming ativo - ${mbStreamed}MB enviados`);
+                lastLogTime = now;
+            }
+
+            // Reseta o timer do keep-alive, pois recebemos dados reais
+            scheduleKeepAlive();
+        }
+    } catch (e) {
+        console.error('[Electron] Erro ao enviar dados de áudio:', e.message);
+    }
+});
+
+// App lifecycle
 if (!app.isPackaged) {
     app.commandLine.appendSwitch('allow-insecure-localhost');
     app.commandLine.appendSwitch('disable-features', 'OutOfBlinkCors');
 }
 
 app.whenReady().then(() => {
-  createWindow();
-  startProxyServer();
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    }
-  });
+    createWindow();
+    app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+    stopStreaming(true);
+    if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('before-quit', () => {
+    console.log('[Electron] Aplicação encerrando...');
+    stopStreaming(true);
 });

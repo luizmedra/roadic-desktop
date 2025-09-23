@@ -1,78 +1,116 @@
-// public/encoder-processor.js
+// public/encoder-processor.js - Versão Final com LameJS injetado e eval() robusto
 
-// Tenta importar o script do codificador LAME.
-// O caminho é relativo à localização do arquivo HTML principal.
-try {
-    // FIX: Use an absolute path from the root to ensure the script is found.
-    importScripts('/lame.min.js');
-} catch (e) {
-    console.error('Failed to import lame.min.js in AudioWorklet. Make sure the file is in the public directory.', e);
-}
+// A variável 'lamejs' será definida globalmente neste escopo pelo eval() no construtor.
+let lamejs;
 
 class EncoderProcessor extends AudioWorkletProcessor {
     constructor(options) {
         super();
-        this.encoder = null;
-        this.buffer = [];
-        this.bufferSize = 4096; // Tamanho do buffer para acumular áudio antes de enviar
 
-        if (typeof lamejs === 'undefined') {
-            this.port.postMessage({ type: 'error', message: 'lamejs not loaded.' });
+        const { lamejsCode, bitrate = 96, sampleRate = 44100 } = options.processorOptions || {};
+
+        if (!lamejsCode) {
+            this.port.postMessage({ 
+                type: 'error', 
+                message: 'Código do LameJS não foi fornecido ao worklet. A codificação não pode começar.' 
+            });
+            this.lameEncoder = null;
             return;
         }
 
-        const { bitrate, sampleRate } = options.processorOptions;
-        // Inicializa o codificador LAME com 1 canal (mono), sampleRate e bitrate.
-        this.encoder = new lamejs.Mp3Encoder(1, sampleRate, bitrate);
+        try {
+            // CORREÇÃO: Executa o código da biblioteca e retorna a variável `lamejs` criada.
+            // Isso é mais robusto do que tentar manipular a string do código.
+            lamejs = eval(lamejsCode + '; lamejs');
+        } catch (e) {
+            this.port.postMessage({
+                type: 'error',
+                message: `Falha ao executar o código do LameJS no worklet: ${e.message}`
+            });
+            this.lameEncoder = null;
+            return;
+        }
         
-        this.port.postMessage({ type: 'log', message: `Encoder initialized with sampleRate: ${sampleRate}, bitrate: ${bitrate}` });
+        // Verifica se o objeto 'lamejs' foi criado com sucesso.
+        if (typeof lamejs === 'undefined' || typeof lamejs.Mp3Encoder === 'undefined') {
+            this.port.postMessage({ 
+                type: 'error', 
+                message: 'Objeto LameJS inválido após eval(). A codificação não pode começar.' 
+            });
+            this.lameEncoder = null;
+            return;
+        }
+
+        // Inicializa o codificador MP3 real.
+        // O encoder espera 1 canal (mono) e a taxa de amostragem do AudioContext.
+        this.lameEncoder = new lamejs.Mp3Encoder(1, sampleRate, bitrate);
+        
+        // Buffer para acumular amostras de áudio. O Lame processa em blocos de 1152 amostras.
+        this.pcmBuffer = new Float32Array(0);
+        this.bufferSize = 1152;
+
+        this.port.postMessage({
+            type: 'log',
+            message: `Encoder LameJS real inicializado - sampleRate: ${sampleRate}, bitrate: ${bitrate}`
+        });
+    }
+
+    // Converte o buffer de áudio de Float32 (-1.0 a 1.0) para Int16 (-32767 a 32767).
+    float32ToInt16(buffer) {
+        let l = buffer.length;
+        const output = new Int16Array(l);
+        while (l--) {
+            // Multiplica por 32767 e limita o valor para evitar clipping.
+            output[l] = Math.max(-32767, Math.min(32767, buffer[l] * 32767));
+        }
+        return output;
     }
 
     process(inputs, outputs, parameters) {
-        if (!this.encoder) {
-            return true; // Não processa se o codificador falhou ao inicializar
+        // Se o encoder não foi inicializado corretamente, para a execução.
+        if (!this.lameEncoder) {
+            return false;
         }
-        
+
         const input = inputs[0];
+        
+        // Assegura que há dados de áudio para processar.
         if (input && input.length > 0) {
-            // Pega o primeiro canal (áudio já deve estar mixado para mono se necessário antes de chegar aqui)
-            const pcmData = input[0]; 
-            
-            if (pcmData) {
-                // Adiciona os novos dados ao buffer
-                this.buffer.push(new Float32Array(pcmData));
+            // O áudio já foi mixado para mono (canal único) no AudioContext antes de chegar aqui.
+            const pcmData = input[0];
 
-                let totalLength = this.buffer.reduce((acc, val) => acc + val.length, 0);
+            // Concatena o novo bloco de áudio ao nosso buffer interno.
+            const newBuffer = new Float32Array(this.pcmBuffer.length + pcmData.length);
+            newBuffer.set(this.pcmBuffer);
+            newBuffer.set(pcmData, this.pcmBuffer.length);
+            this.pcmBuffer = newBuffer;
 
-                // Se o buffer atingiu o tamanho desejado, processa e envia
-                if (totalLength >= this.bufferSize) {
-                    const combined = new Float32Array(totalLength);
-                    let offset = 0;
-                    for (const buf of this.buffer) {
-                        combined.set(buf, offset);
-                        offset += buf.length;
-                    }
-                    this.buffer = [];
+            // Processa o buffer em blocos do tamanho que o LameJS espera.
+            while (this.pcmBuffer.length >= this.bufferSize) {
+                const chunk = this.pcmBuffer.subarray(0, this.bufferSize);
+                
+                // Converte para o formato que o Lame espera (PCM Int16).
+                const pcmInt16 = this.float32ToInt16(chunk);
 
-                    // Converte de Float32 (-1 a 1) para Int16 PCM, que é o que o LAME espera
-                    const pcmInt16 = new Int16Array(combined.length);
-                    for (let i = 0; i < combined.length; i++) {
-                        const s = Math.max(-1, Math.min(1, combined[i]));
-                        pcmInt16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
-                    }
+                // ** A CORREÇÃO ESTÁ AQUI **
+                // O método correto da biblioteca é `encodeBuffer`, não `encode`.
+                const mp3Block = this.lameEncoder.encodeBuffer(pcmInt16);
 
-                    // Codifica o buffer para MP3. O LAME pode retornar vários blocos.
-                    const mp3Blocks = this.encoder.encodeBuffer(pcmInt16);
-                    
-                    if (mp3Blocks.length > 0) {
-                        // Envia os dados MP3 para o main thread para serem transmitidos
-                        this.port.postMessage({ type: 'data', data: mp3Blocks }, [mp3Blocks.buffer]);
-                    }
+                // Se a codificação gerou dados MP3, envia para o processo principal.
+                if (mp3Block.length > 0) {
+                    this.port.postMessage({
+                        type: 'data',
+                        data: mp3Block
+                    }, [mp3Block.buffer]); // Transfere a propriedade do buffer para performance.
                 }
+                
+                // Remove o bloco processado do nosso buffer interno.
+                this.pcmBuffer = this.pcmBuffer.subarray(this.bufferSize);
             }
         }
 
-        return true; // Mantém o processador vivo
+        // Retorna true para manter o processador ativo.
+        return true;
     }
 }
 

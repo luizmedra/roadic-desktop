@@ -1,7 +1,8 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <script src="/lame.min.js"></script>
+    <!-- LameJS para Electron - caminho absoluto -->
+    <script src="file://./public/lame.min.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ROADIC Automation Radio</title>
@@ -32,7 +33,99 @@
 </head>
 <body>
     <div id="app-root"></div>
+    
+    <!-- Scripts principais da aplicação -->
     <script type="module" src="/src/index.tsx"></script>
-<script type="module" src="/index.tsx"></script>
+    <script type="module" src="/index.tsx"></script>
+    
+    <!-- Sistema de Diagnóstico para Electron -->
+    <script src="file://./debug-transmission.js"></script>
+    
+    <!-- Verificação específica para Electron -->
+    <script>
+        console.log('🚀 ROADIC Electron - Iniciando verificações...');
+        
+        // Verificar se estamos no Electron
+        const isElectron = typeof require !== 'undefined' && require('electron');
+        console.log('📱 Ambiente:', isElectron ? 'Electron Desktop' : 'Navegador Web');
+        
+        // Verificar LameJS no Electron
+        window.addEventListener('load', function() {
+            setTimeout(() => {
+                console.log('🔍 Verificando LameJS...');
+                
+                if (typeof lamejs === 'undefined') {
+                    console.error('❌ ERRO: LameJS não foi carregado!');
+                    console.log('💡 Caminhos para verificar no Electron:');
+                    console.log('   - public/lame.min.js');
+                    console.log('   - dist/lame.min.js');
+                    console.log('   - resources/app/public/lame.min.js');
+                } else {
+                    console.log('✅ LameJS carregado com sucesso no Electron');
+                    console.log('📊 Versão:', lamejs.version || 'Não disponível');
+                    
+                    // Teste do Mp3Encoder no Electron
+                    try {
+                        const testEncoder = new lamejs.Mp3Encoder(1, 44100, 128);
+                        console.log('✅ Mp3Encoder funcionando no Electron');
+                    } catch (error) {
+                        console.error('❌ Erro no Mp3Encoder:', error.message);
+                        if (error.message.includes('MPEGMode')) {
+                            console.log('💡 Problema conhecido: MPEGMode não definido');
+                            console.log('💡 Solução: Usar versão específica do LameJS para Electron');
+                        }
+                    }
+                }
+                
+                // Verificar processo principal do Electron
+                if (isElectron) {
+                    try {
+                        const { ipcRenderer } = require('electron');
+                        console.log('✅ IPC Renderer disponível');
+                    } catch (error) {
+                        console.log('⚠️ IPC Renderer não disponível:', error.message);
+                    }
+                }
+                
+            }, 1000);
+        });
+        
+        // Sistema de diagnóstico adaptado para Electron
+        window.electronDiagnostic = {
+            testTransmission: function() {
+                console.log('🔧 INICIANDO DIAGNÓSTICO ELECTRON...');
+                
+                // Verificar permissões de microfone no Electron
+                navigator.mediaDevices.getUserMedia({ audio: true })
+                    .then(stream => {
+                        console.log('✅ Permissão de microfone concedida no Electron');
+                        stream.getTracks().forEach(track => track.stop());
+                    })
+                    .catch(error => {
+                        console.error('❌ Erro de microfone no Electron:', error.message);
+                    });
+                
+                // Verificar AudioContext no Electron
+                try {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    const audioCtx = new AudioContext();
+                    console.log('✅ AudioContext criado no Electron');
+                    console.log('📊 Sample Rate:', audioCtx.sampleRate);
+                    audioCtx.close();
+                } catch (error) {
+                    console.error('❌ Erro no AudioContext:', error.message);
+                }
+                
+                console.log('✅ Diagnóstico Electron concluído');
+            }
+        };
+        
+        // Auto-executar diagnóstico após 3 segundos
+        setTimeout(() => {
+            if (window.electronDiagnostic) {
+                window.electronDiagnostic.testTransmission();
+            }
+        }, 3000);
+    </script>
 </body>
 </html>
