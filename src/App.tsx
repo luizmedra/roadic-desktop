@@ -189,6 +189,11 @@ export const App = () => {
         overlap: 6, 
         fadeOut: 3, 
         minDuration: 15,
+        musicToJingleFade: false,
+        jingleSilenceThreshold: -40,
+        maxSilenceDuration: 2.0,
+        emergencyFadeOut: 1.5,
+        jingleAnalysisWindow: 10,
     });
     const [dspSettings, setDspSettings] = useState<DSPSettings>(DEFAULT_DSP_SETTINGS);
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
@@ -246,6 +251,8 @@ export const App = () => {
     const [commercialContracts, setCommercialContracts] = useState<CommercialContract[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
 
+    // FIX: Moved currentTrack declaration to after its dependencies but before any hooks that use it.
+    const currentTrack = playlist[currentTrackIndex] || null;
 
     // --- Refs ---
     const playlistLoadInputRef = useRef<HTMLInputElement>(null);
@@ -261,6 +268,17 @@ export const App = () => {
     const activePlayerRef = useRef<'a' | 'b'>('a');
     const isTransitioningRef = useRef(false);
     
+    // NOVO: Ref para o sistema de detecção de silêncio
+    const silenceDetectionRef = useRef<{
+        isMonitoring: boolean;
+        silenceStartTime: number | null;
+        audioBuffer: Float32Array | null;
+    }>({
+        isMonitoring: false,
+        silenceStartTime: null,
+        audioBuffer: null,
+    });
+
     const vozBrasilAudioRef = useRef<HTMLAudioElement>(null);
     const vozBrasilTimerRef = useRef<number | null>(null);
     const preVozBrasilStateRef = useRef({ wasPlaying: false, trackIndex: -1 });
@@ -346,12 +364,12 @@ export const App = () => {
         
         // NOVO: Nó para mixar estéreo para mono antes de ir para o broadcast bus
         // LameJS espera entrada mono, então garantimos isso aqui.
-        const stereoToMonoMixer = context.createGain();
         // A "mixagem" é feita implicitamente conectando ambas as saídas do splitter a este único nó de ganho.
         // No entanto, para um controle adequado, o ideal é usar um ChannelSplitter e ChannelMerger.
         // A forma mais simples e compatível é tratar o áudio como mono desde a fonte, se possível,
         // mas para garantir, vamos rotear o broadcast bus através de um nó que assegura o sinal mono.
         // O AudioWorkletProcessor fará a mixagem final.
+        const stereoToMonoMixer = context.createGain();
         stereoToMonoMixerRef.current = stereoToMonoMixer;
         dspChainOut.connect(stereoToMonoMixer);
         stereoToMonoMixer.connect(broadcastMixBus);
@@ -422,6 +440,126 @@ export const App = () => {
         });
     }, []);
 
+    // NOVO: Função para disparar fade ao detectar silêncio
+    const triggerSilenceFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
+        if (isTransitioningRef.current) return;
+        
+        console.log(`[Silence Fade] 🎵→🎶 Iniciando fade automático: "${currentTrack?.name}" → "${nextTrack.name}"`);
+        isTransitioningRef.current = true;
+
+        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+        const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
+        const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
+        const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
+        const context = audioContextRef.current;
+
+        if (!context || !activeAudio || !inactiveAudio || !activeGain || !inactiveGain) {
+            isTransitioningRef.current = false;
+            return;
+        }
+        
+        const emergencyFadeDuration = fadeSettings.emergencyFadeOut || 1.5;
+        const now = context.currentTime;
+
+        activeGain.gain.cancelScheduledValues(now);
+        activeGain.gain.setValueAtTime(activeGain.gain.value, now);
+        activeGain.gain.linearRampToValueAtTime(0, now + emergencyFadeDuration);
+
+        if (nextTrack.file) {
+            inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+        } else if (nextTrack.path) {
+            const fileUrl = toFileURL(nextTrack.path);
+            if (fileUrl) inactiveAudio.src = fileUrl;
+        }
+
+        setTimeout(() => {
+            if (activeAudio) activeAudio.pause();
+            
+            inactiveAudio.currentTime = 0;
+            inactiveAudio.play().catch(console.error);
+            
+            const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
+            inactiveGain.gain.setValueAtTime(targetVolume, context.currentTime);
+            
+            setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
+            setCurrentTrackIndex(nextIndex);
+            activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
+            
+            silenceDetectionRef.current.isMonitoring = false;
+            silenceDetectionRef.current.silenceStartTime = null;
+            isTransitioningRef.current = false;
+            
+        }, emergencyFadeDuration * 1000);
+
+    }, [currentTrack, fadeSettings, isDucking, duckingEnabled, volume]);
+
+    // NOVO: Função para monitorar o áudio e detectar silêncio
+    const checkAudioLevels = useCallback(() => {
+        const analyser = masterAnalyserNodeRef.current;
+        const detection = silenceDetectionRef.current;
+        const currentPlayingTrack = playlist[currentTrackIndex] || null;
+
+        if (!analyser || !isPlaying || !currentPlayingTrack || isTransitioningRef.current) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        if (currentPlayingTrack.type !== 'music' || currentPlayingTrack.isStream || currentPlayingTrack.isSnippet) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        const nextPlayableIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline && !track.isDuplicate);
+        if (nextPlayableIndex === -1) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        const nextTrack = playlist[nextPlayableIndex];
+        const shouldMonitor = fadeSettings.musicToJingleFade && (nextTrack.type === 'vignette' || nextTrack.type === 'commercial');
+        if (!shouldMonitor) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+        if (!activeAudio || !isFinite(activeAudio.duration)) return;
+
+        const analysisWindow = fadeSettings.jingleAnalysisWindow || 10;
+        const timeRemaining = activeAudio.duration - activeAudio.currentTime;
+
+        if (timeRemaining > analysisWindow) {
+            detection.isMonitoring = false;
+            return;
+        }
+        
+        if (!detection.audioBuffer) {
+            detection.audioBuffer = new Float32Array(analyser.fftSize);
+        }
+        analyser.getFloatTimeDomainData(detection.audioBuffer);
+
+        let sum = 0.0;
+        for (let i = 0; i < detection.audioBuffer.length; i++) {
+            sum += detection.audioBuffer[i] * detection.audioBuffer[i];
+        }
+        const rms = Math.sqrt(sum / detection.audioBuffer.length);
+        const db = 20 * Math.log10(rms || 0.0001);
+
+        const silenceThreshold = fadeSettings.jingleSilenceThreshold || -40;
+        const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 2.0) * 1000;
+        const now = performance.now();
+
+        if (db < silenceThreshold) {
+            if (detection.silenceStartTime === null) {
+                detection.silenceStartTime = now;
+            } else if (now - detection.silenceStartTime >= maxSilenceDuration) {
+                triggerSilenceFade(nextTrack, nextPlayableIndex);
+            }
+        } else {
+            detection.silenceStartTime = null;
+        }
+    }, [isPlaying, playlist, currentTrackIndex, fadeSettings, triggerSilenceFade]);
+
     // --- NEW: Effect to apply DSP settings to audio nodes ---
     useEffect(() => {
         const { eq, compressor } = dspSettings;
@@ -481,7 +619,7 @@ export const App = () => {
     }, []);
 
     const onToggleRepeatOne = useCallback(() => {
-        setRepeatMode(prev => prev === 'one' ? 'off' : 'one');
+        setRepeatMode(prev => prev === 'one' ? 'off' : 'all');
     }, []);
 
     const handleInsertStream = useCallback((name: string, url: string) => {
@@ -766,31 +904,25 @@ export const App = () => {
         }
     }, [isMicActive, monitoringEnabled]);
 
-    const currentTrack = playlist[currentTrackIndex] || null;
-    
     const handleNextTrack = useCallback(async (isManualSkip = false) => {
-        // Se uma transição automática estiver em andamento, um pulo manual deve interrompê-la.
-        // Isso previne que duas músicas toquem ao mesmo tempo.
         if (isTransitioningRef.current && isManualSkip) {
             console.log('[Transition] Pulo manual interrompendo fade automático.');
-            // Cancela as rampas de volume pendentes e redefine o estado.
             const context = audioContextRef.current;
             if (context) {
                 const now = context.currentTime;
                 monitorPlayerGainNodeRefA.current?.gain.cancelScheduledValues(now);
                 monitorPlayerGainNodeRefB.current?.gain.cancelScheduledValues(now);
                 const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-                monitorPlayerGainNodeRefA.current!.gain.value = targetVolume;
-                monitorPlayerGainNodeRefB.current!.gain.value = targetVolume;
+                if (monitorPlayerGainNodeRefA.current) monitorPlayerGainNodeRefA.current.gain.value = targetVolume;
+                if (monitorPlayerGainNodeRefB.current) monitorPlayerGainNodeRefB.current.gain.value = targetVolume;
             }
         } else if (isTransitioningRef.current && !isManualSkip) {
-            // Se uma transição já está acontecendo e este é um chamado automático (ex: silêncio), ignora.
             return;
         }
-        isTransitioningRef.current = false; // Garante que a flag seja resetada
-        
-        // Logica de avançar a faixa...
+        isTransitioningRef.current = false;
+    
         const finishedTrack = playlist[currentTrackIndex];
+    
         if (finishedTrack && finishedTrack.contractId) {
             const contract = await db.getCommercialContract(finishedTrack.contractId);
             if (contract) {
@@ -799,8 +931,16 @@ export const App = () => {
                 setCommercialContracts(prev => prev.map(c => c.id === contract.id ? contract : c));
             }
         }
-
+        
         if (!finishedTrack && currentTrackIndex !== -1) {
+            handleStop();
+            return;
+        }
+    
+        const actualFinishedTrackIndex = finishedTrack ? playlist.findIndex(p => p.id === finishedTrack.id) : -1;
+        
+        if (finishedTrack && actualFinishedTrackIndex === -1) {
+            console.warn(`[Player] Track ${finishedTrack.name} finished but was not found. Stopping.`);
             handleStop();
             return;
         }
@@ -811,10 +951,13 @@ export const App = () => {
         const futurePlaylist = shouldRemoveFinishedTrack 
             ? playlist.filter(p => p.id !== finishedTrack.id) 
             : playlist;
-    
-        const searchStartIndex = shouldRemoveFinishedTrack
-            ? currentTrackIndex 
-            : currentTrackIndex + 1;
+            
+        let searchStartIndex;
+        if (shouldRemoveFinishedTrack) {
+            searchStartIndex = actualFinishedTrackIndex;
+        } else {
+            searchStartIndex = actualFinishedTrackIndex + 1;
+        }
     
         let nextIndex = -1;
         for (let i = searchStartIndex; i < futurePlaylist.length; i++) {
@@ -828,12 +971,11 @@ export const App = () => {
         if (nextIndex === -1) {
             if (repeatMode === 'all' && futurePlaylist.length > 0) {
                 const playlistForRepeat = futurePlaylist.filter(p => !p.transient && !p.isSnippet);
-                const freshPlayedTracks = new Set<string>();
                 const firstPlayableOnRepeat = playlistForRepeat.findIndex(item => !item.isOffline && !item.isDuplicate);
     
                 if (firstPlayableOnRepeat !== -1) {
                     setPlaylist(playlistForRepeat);
-                    setPlayedTracks(freshPlayedTracks);
+                    setPlayedTracks(new Set<string>());
                     setCurrentTrackIndex(firstPlayableOnRepeat);
                     setAutoPlay(true);
                 } else {
@@ -874,11 +1016,7 @@ export const App = () => {
     }, [handleNextTrack]);
     
     const handleTrackEnd = useCallback(() => {
-        // Chamado pelo onended do audio. Só deve avançar se uma transição não estiver em andamento.
-        if (isTransitioningRef.current) {
-            console.log('[onEnded] Ignorado, pois uma transição já está em andamento.');
-            return;
-        }
+        if (isTransitioningRef.current) return;
 
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!audio) return;
@@ -887,7 +1025,7 @@ export const App = () => {
             audio.currentTime = 0;
             audio.play();
         } else {
-            handleNextTrack(false); // Avanço automático
+            handleNextTrack(false);
         }
     }, [currentTrack, handleNextTrack, repeatMode]);
     
@@ -1474,6 +1612,22 @@ export const App = () => {
         }
     }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, isDucking, duckingEnabled, volume]);
 
+    // NOVO: Efeito para o loop de detecção de silêncio
+    useEffect(() => {
+        if (!fadeSettings.musicToJingleFade) {
+            silenceDetectionRef.current.isMonitoring = false;
+            return;
+        }
+
+        const intervalId = setInterval(() => {
+            checkAudioLevels();
+        }, 250); // Analisa 4x por segundo
+
+        return () => {
+            clearInterval(intervalId);
+            silenceDetectionRef.current.isMonitoring = false;
+        };
+    }, [checkAudioLevels, fadeSettings.musicToJingleFade]);
 
     const handlePlayerError = (e: React.SyntheticEvent<HTMLAudioElement>) => {
         const error = e.currentTarget.error;
@@ -1713,7 +1867,6 @@ export const App = () => {
             if (audioB) audioB.onended = null;
         }
     }, [handleTrackEnd]);
-
 
     const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, dropIndex: number) => {
         const path = dataTransfer.getData('application/x-roadic-node-path');

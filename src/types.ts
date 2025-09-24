@@ -34,6 +34,7 @@ export interface PlaybackLogEntry {
     path: string;
     duration: number;
     category?: string; // Adicionado para melhor filtragem de relatórios
+    genre?: string; // Subcategoria para músicas (ex: Rock, Pop)
 }
 
 // --- NOVO: LOG PARA IA ---
@@ -217,6 +218,19 @@ export interface FadeSettings {
     overlap: number; // seconds
     fadeOut: number; // seconds
     minDuration: number; // seconds
+    
+    // TRANSIÇÕES INTELIGENTES
+    smartTransitions?: boolean;
+    analysisDuration?: number;
+    pauseDuration?: number;
+    silenceThreshold?: number;
+    
+    // MÚSICA → VINHETA (NOVO)
+    musicToJingleFade?: boolean; // Ativar detecção para música → vinheta
+    jingleSilenceThreshold?: number; // dB threshold para silêncio (-40 padrão)
+    maxSilenceDuration?: number; // segundos de silêncio antes do fade (2.0 padrão)
+    emergencyFadeOut?: number; // duração do fade de emergência (1.5 padrão)
+    jingleAnalysisWindow?: number; // janela de análise em segundos (10 padrão)
 }
 
 // --- DSP TYPES ---
@@ -306,4 +320,4 @@ export interface CoPilotModalConfig {
 }
 
 // --- REPORTING ---
-export type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance';
+export type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance' | 'genreArtistRotation';
