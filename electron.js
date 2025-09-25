@@ -94,7 +94,7 @@ function stopStreaming(userTriggered = false) {
 
     resetStreamingState();
 
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('streaming-status', {
             status: 'inactive',
             message: userTriggered ? 'Streaming parado' : 'Conexão perdida'
@@ -141,7 +141,7 @@ function startStreaming(config) {
     sock.setTimeout(15000);
     sock.setNoDelay(true);
 
-    if (mainWindow) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('streaming-status', {
             status: 'connecting',
             message: 'Conectando...'
@@ -194,12 +194,12 @@ function startStreaming(config) {
         if (!handshakeComplete) {
             // Verifica se a resposta HTTP completa foi recebida
             if (responseBuffer.includes('\r\n\r\n') || responseBuffer.includes('OK\r\n') || responseBuffer.includes('OK2\r\n')) {
-                if (/200 OK/i.test(responseBuffer) || /OK2/i.test(responseBuffer)) {
+                if (/200 OK/i.test(responseBuffer) || /OK2/i.test(responseBuffer) || /OK/i.test(responseBuffer)) {
                     console.log('[Electron] ✅ Handshake bem-sucedido com o servidor.');
                     handshakeComplete = true;
                     streamReady = true;
 
-                    if (mainWindow) {
+                    if (mainWindow && !mainWindow.isDestroyed()) {
                         mainWindow.webContents.send('streaming-status', {
                             status: 'active',
                             message: '🔴 AO VIVO - Transmitindo'
@@ -219,10 +219,12 @@ function startStreaming(config) {
 
                 } else {
                     console.error('[Electron] ❌ Falha no handshake:', responseBuffer);
-                    mainWindow.webContents.send('streaming-status', {
-                        status: 'error',
-                        message: 'Acesso negado ou erro do servidor'
-                    });
+                    if (mainWindow && !mainWindow.isDestroyed()) {
+                        mainWindow.webContents.send('streaming-status', {
+                            status: 'error',
+                            message: 'Acesso negado ou erro do servidor'
+                        });
+                    }
                     stopStreaming(true);
                 }
             }
@@ -257,7 +259,7 @@ function startStreaming(config) {
                         startStreaming(currentConfig);
                     }
                 }, 5000);
-            } else if (mainWindow) {
+            } else if (mainWindow && !mainWindow.isDestroyed()) {
                  mainWindow.webContents.send('streaming-status', { 
                     status: 'error', 
                     message: 'Falha ao conectar' 

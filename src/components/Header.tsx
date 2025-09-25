@@ -46,6 +46,7 @@ export const Header = ({
     onOpenLibraryManager,
     upcomingEventInfo,
     currentProgramName,
+    isBroadcasting,
     activeTheme,
     onThemeChange,
     isApiKeyMissing,
@@ -77,6 +78,7 @@ export const Header = ({
     onOpenLibraryManager: () => void;
     upcomingEventInfo: { event: SchedulerEvent; nextRunTime: Date } | null;
     currentProgramName: string | null;
+    isBroadcasting: boolean;
     activeTheme: string;
     onThemeChange: (themeId: string) => void;
     isApiKeyMissing: boolean;
@@ -172,6 +174,10 @@ export const Header = ({
                     </div>
                 )}
                 <div className="header-info">
+                    <div className={`broadcast-status ${isBroadcasting ? 'on-air' : 'off-air'}`}>
+                        <Icon name="sensors" />
+                        <span>{isBroadcasting ? 'ON AIR' : 'OFF AIR'}</span>
+                    </div>
                     <button 
                         onClick={refreshLocation} 
                         className="location-refresh-btn" 

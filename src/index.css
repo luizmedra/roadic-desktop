@@ -504,7 +504,7 @@ button:disabled, input:disabled, select:disabled {
     margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 16px;
     font-size: 13px;
     font-weight: 500;
 }
@@ -562,6 +562,50 @@ button:disabled, input:disabled, select:disabled {
     font-weight: 600;
     font-size: 12px;
     white-space: nowrap;
+}
+
+/* NOVO: Broadcast Status Indicator */
+.broadcast-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+    font-size: 14px;
+    padding: 4px 12px;
+    border-radius: 16px;
+    transition: all 0.3s ease-in-out;
+}
+.broadcast-status .material-symbols-outlined {
+    font-size: 18px;
+}
+.broadcast-status.on-air {
+    background-color: #330000;
+    color: #ff2d2d;
+    border: 1px solid #ff2d2d;
+    text-shadow:
+        0 0 5px #ff2d2d,
+        0 0 10px #ff2d2d,
+        0 0 15px #ff4848;
+    animation: neon-glow-animation 1.5s infinite alternate;
+}
+.broadcast-status.off-air {
+    background-color: var(--bg-tertiary);
+    color: var(--text-tertiary);
+    border: 1px solid var(--border-color);
+}
+@keyframes neon-glow-animation {
+    from {
+        text-shadow:
+            0 0 5px #ff2d2d,
+            0 0 10px #ff2d2d,
+            0 0 15px #ff4848;
+    }
+    to {
+        text-shadow:
+            0 0 10px #ff2d2d,
+            0 0 20px #ff4848,
+            0 0 30px #ff6b6b;
+    }
 }
 
 

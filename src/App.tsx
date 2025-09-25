@@ -252,7 +252,6 @@ export const App = () => {
     const [commercialContracts, setCommercialContracts] = useState<CommercialContract[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
 
-    // FIX: Moved currentTrack declaration to after its dependencies but before any hooks that use it.
     const currentTrack = playlist[currentTrackIndex] || null;
 
     // --- Refs ---
@@ -269,7 +268,6 @@ export const App = () => {
     const activePlayerRef = useRef<'a' | 'b'>('a');
     const isTransitioningRef = useRef(false);
     
-    // NOVO: Ref para o sistema de detecção de silêncio
     const silenceDetectionRef = useRef<{
         isMonitoring: boolean;
         silenceStartTime: number | null;
@@ -296,7 +294,6 @@ export const App = () => {
     const broadcastMixBusRef = useRef<GainNode | null>(null);
     const monitorMixBusRef = useRef<GainNode | null>(null);
     
-    // NOVO: Nó para mixar estéreo para mono para o encoder
     const stereoToMonoMixerRef = useRef<GainNode | null>(null);
 
     const monitorPlayerGainNodeRefA = useRef<GainNode | null>(null);
@@ -317,39 +314,7 @@ export const App = () => {
     
     const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ openWeatherApiKey });
 
-    // NOVO: Função para limpar os registos de pastas corrompidos
-    const handleClearLibraryHandles = useCallback(() => {
-        setConfirmation({
-            title: "Limpar Registos da Biblioteca",
-            message: "Tem certeza de que deseja limpar os registos de pastas da biblioteca?\n\nIsto não excluirá seus arquivos, apenas removerá as conexões no ROADIC. Você precisará adicioná-las novamente.",
-            onConfirm: async () => {
-                try {
-                    setConfirmation(null); // Fecha o modal de confirmação primeiro
-                    await db.clearStore('categorizedHandles');
-                    setCategorizedHandles(new Map()); // Reseta o estado na memória
-                    setLibraryTree({}); // Limpa a árvore da UI
-                    setLibraryLoadError(null);      // Limpa o estado de erro
-                    setConfirmation({ // Mostra um alerta de sucesso
-                        title: "Biblioteca Limpa",
-                        message: "Os registos foram limpos com sucesso. Agora você pode adicionar suas pastas novamente.",
-                        isAlert: true,
-                        onConfirm: () => setConfirmation(null)
-                    });
-                } catch (error) {
-                    console.error("Failed to clear library handles:", error);
-                    setConfirmation({
-                        title: "Erro",
-                        message: "Não foi possível limpar os registos da biblioteca. Tente recarregar a aplicação.",
-                        isAlert: true,
-                        onConfirm: () => setConfirmation(null)
-                    });
-                }
-            },
-            onCancel: () => setConfirmation(null),
-            confirmButtonClass: 'btn-confirm-delete',
-        });
-    }, []);
-    
+    // FIX: Moved ensureAudioContext declaration before its first use.
     const ensureAudioContext = useCallback(() => {
         if (audioContextRef.current) {
             if (audioContextRef.current.state === 'suspended') {
@@ -362,12 +327,9 @@ export const App = () => {
         const context = new (window.AudioContext || (window as any).webkitAudioContext)();
         audioContextRef.current = context;
 
-        // --- MASTER INPUT BUS ---
         const dspChainIn = context.createGain();
         dspChainInNodeRef.current = dspChainIn;
 
-        // --- DSP CHAIN ---
-        // 1. Equalizer
         eqFilterNodesRef.current = [];
         let lastNode: AudioNode = dspChainIn;
         EQ_BANDS.forEach((freq, i) => {
@@ -381,28 +343,18 @@ export const App = () => {
             eqFilterNodesRef.current.push(filter);
         });
 
-        // 2. Compressor
         const dspCompressor = context.createDynamicsCompressor();
         dspCompressorNodeRef.current = dspCompressor;
         lastNode.connect(dspCompressor);
         
-        // --- MASTER OUTPUT BUS ---
         const dspChainOut = context.createGain();
         dspChainOutNodeRef.current = dspChainOut;
         dspCompressor.connect(dspChainOut);
     
-        // --- SPLIT TO BROADCAST & MONITOR ---
         const broadcastMixBus = context.createGain();
         broadcastMixBus.gain.value = 1.0;
         broadcastMixBusRef.current = broadcastMixBus;
         
-        // NOVO: Nó para mixar estéreo para mono antes de ir para o broadcast bus
-        // LameJS espera entrada mono, então garantimos isso aqui.
-        // A "mixagem" é feita implicitamente conectando ambas as saídas do splitter a este único nó de ganho.
-        // No entanto, para um controle adequado, o ideal é usar um ChannelSplitter e ChannelMerger.
-        // A forma mais simples e compatível é tratar o áudio como mono desde a fonte, se possível,
-        // mas para garantir, vamos rotear o broadcast bus através de um nó que assegura o sinal mono.
-        // O AudioWorkletProcessor fará a mixagem final.
         const stereoToMonoMixer = context.createGain();
         stereoToMonoMixerRef.current = stereoToMonoMixer;
         dspChainOut.connect(stereoToMonoMixer);
@@ -426,7 +378,6 @@ export const App = () => {
         masterAnalyserNodeRef.current = masterAnalyser;
         broadcastMixBus.connect(masterAnalyser);
     
-        // --- MIC CHAIN ---
         const micCompressor = context.createDynamicsCompressor();
         micCompressor.threshold.setValueAtTime(-50, context.currentTime);
         micCompressor.knee.setValueAtTime(40, context.currentTime);
@@ -440,7 +391,6 @@ export const App = () => {
         micMonitorGainNodeRef.current = micMonitorGain;
         micMonitorGain.connect(monitorMixBus);
     
-        // --- AUDIO SOURCES ---
         const setupSource = (audioEl: HTMLAudioElement, sourceRef: React.MutableRefObject<MediaElementAudioSourceNode | null>, gainNodeRef: React.MutableRefObject<GainNode | null>) => {
             if (!audioEl || sourceRef.current) return;
             const source = context.createMediaElementSource(audioEl);
@@ -448,7 +398,7 @@ export const App = () => {
             const gainNode = context.createGain();
             gainNodeRef.current = gainNode;
             source.connect(gainNode);
-            gainNode.connect(dspChainIn); // All sources go to the DSP input
+            gainNode.connect(dspChainIn);
         };
     
         setupSource(audioRefA.current!, playerSourceNodeRefA, monitorPlayerGainNodeRefA);
@@ -474,160 +424,7 @@ export const App = () => {
         });
     }, []);
 
-    // NOVO: Função para disparar fade ao detectar silêncio
-    const triggerSilenceFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
-        if (isTransitioningRef.current) return;
-        
-        console.log(`[Silence Fade] 🎵→🎶 Iniciando fade automático: "${currentTrack?.name}" → "${nextTrack.name}"`);
-        isTransitioningRef.current = true;
-
-        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
-        const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
-        const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
-        const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
-        const context = audioContextRef.current;
-
-        if (!context || !activeAudio || !inactiveAudio || !activeGain || !inactiveGain) {
-            isTransitioningRef.current = false;
-            return;
-        }
-        
-        const emergencyFadeDuration = fadeSettings.emergencyFadeOut || 1.5;
-        const now = context.currentTime;
-
-        activeGain.gain.cancelScheduledValues(now);
-        activeGain.gain.setValueAtTime(activeGain.gain.value, now);
-        activeGain.gain.linearRampToValueAtTime(0, now + emergencyFadeDuration);
-
-        if (nextTrack.file) {
-            inactiveAudio.src = URL.createObjectURL(nextTrack.file);
-        } else if (nextTrack.path) {
-            const fileUrl = toFileURL(nextTrack.path);
-            if (fileUrl) inactiveAudio.src = fileUrl;
-        }
-
-        setTimeout(() => {
-            if (activeAudio) activeAudio.pause();
-            
-            inactiveAudio.currentTime = 0;
-            inactiveAudio.play().catch(console.error);
-            
-            const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-            inactiveGain.gain.setValueAtTime(targetVolume, context.currentTime);
-            
-            setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
-            setCurrentTrackIndex(nextIndex);
-            activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
-            
-            silenceDetectionRef.current.isMonitoring = false;
-            silenceDetectionRef.current.silenceStartTime = null;
-            isTransitioningRef.current = false;
-            
-        }, emergencyFadeDuration * 1000);
-
-    }, [currentTrack, fadeSettings, isDucking, duckingEnabled, volume]);
-
-    // NOVO: Função para monitorar o áudio e detectar silêncio
-    const checkAudioLevels = useCallback(() => {
-        const analyser = masterAnalyserNodeRef.current;
-        const detection = silenceDetectionRef.current;
-        const currentPlayingTrack = playlist[currentTrackIndex] || null;
-
-        if (!analyser || !isPlaying || !currentPlayingTrack || isTransitioningRef.current) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        if (currentPlayingTrack.type !== 'music' || currentPlayingTrack.isStream || currentPlayingTrack.isSnippet) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        const nextPlayableIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline && !track.isDuplicate);
-        if (nextPlayableIndex === -1) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        const nextTrack = playlist[nextPlayableIndex];
-        const shouldMonitor = fadeSettings.musicToJingleFade && (nextTrack.type === 'vignette' || nextTrack.type === 'commercial');
-        if (!shouldMonitor) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
-        if (!activeAudio || !isFinite(activeAudio.duration)) return;
-
-        const analysisWindow = fadeSettings.jingleAnalysisWindow || 10;
-        const timeRemaining = activeAudio.duration - activeAudio.currentTime;
-
-        if (timeRemaining > analysisWindow) {
-            detection.isMonitoring = false;
-            return;
-        }
-        
-        if (!detection.audioBuffer) {
-            detection.audioBuffer = new Float32Array(analyser.fftSize);
-        }
-        analyser.getFloatTimeDomainData(detection.audioBuffer);
-
-        let sum = 0.0;
-        for (let i = 0; i < detection.audioBuffer.length; i++) {
-            sum += detection.audioBuffer[i] * detection.audioBuffer[i];
-        }
-        const rms = Math.sqrt(sum / detection.audioBuffer.length);
-        const db = 20 * Math.log10(rms || 0.0001);
-
-        const silenceThreshold = fadeSettings.jingleSilenceThreshold || -40;
-        const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 2.0) * 1000;
-        const now = performance.now();
-
-        if (db < silenceThreshold) {
-            if (detection.silenceStartTime === null) {
-                detection.silenceStartTime = now;
-            } else if (now - detection.silenceStartTime >= maxSilenceDuration) {
-                triggerSilenceFade(nextTrack, nextPlayableIndex);
-            }
-        } else {
-            detection.silenceStartTime = null;
-        }
-    }, [isPlaying, playlist, currentTrackIndex, fadeSettings, triggerSilenceFade]);
-
-    // --- NEW: Effect to apply DSP settings to audio nodes ---
-    useEffect(() => {
-        const { eq, compressor } = dspSettings;
-        const context = audioContextRef.current;
-        if (!context) return;
-        
-        // Apply EQ settings
-        eqFilterNodesRef.current.forEach((filter, index) => {
-            const freq = EQ_BANDS[index];
-            const gain = eq.enabled ? (eq.bands[freq.toString()] || 0) : 0;
-            filter.gain.setTargetAtTime(gain, context.currentTime, 0.01);
-        });
-
-        // Apply Compressor settings
-        const compNode = dspCompressorNodeRef.current;
-        if (compNode) {
-            if (compressor.enabled) {
-                compNode.threshold.setTargetAtTime(compressor.threshold, context.currentTime, 0.01);
-                compNode.knee.setTargetAtTime(compressor.knee, context.currentTime, 0.01);
-                compNode.ratio.setTargetAtTime(compressor.ratio, context.currentTime, 0.01);
-                compNode.attack.setTargetAtTime(compressor.attack, context.currentTime, 0.01);
-                compNode.release.setTargetAtTime(compressor.release, context.currentTime, 0.01);
-            } else {
-                // Set to neutral values to bypass the effect
-                compNode.threshold.setTargetAtTime(0, context.currentTime, 0.01);
-                compNode.knee.setTargetAtTime(0, context.currentTime, 0.01);
-                compNode.ratio.setTargetAtTime(1, context.currentTime, 0.01);
-                compNode.attack.setTargetAtTime(0, context.currentTime, 0.01);
-                compNode.release.setTargetAtTime(0.1, context.currentTime, 0.01);
-            }
-        }
-
-    }, [dspSettings]);
-
+    // FIX: Moved player control callbacks before useScheduler hook.
     const handleStop = useCallback(() => {
         if ('speechSynthesis' in window) {
             speechSynthesis.cancel();
@@ -640,7 +437,6 @@ export const App = () => {
         setPlayedTracks(new Set());
     }, []);
     
-    // FIX: Add handlers for player controls that were missing in the truncated file.
     const handleSeek = useCallback((time: number) => {
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (audio && isFinite(audio.duration)) {
@@ -655,296 +451,6 @@ export const App = () => {
     const onToggleRepeatOne = useCallback(() => {
         setRepeatMode(prev => prev === 'one' ? 'off' : 'all');
     }, []);
-
-    const handleInsertStream = useCallback((name: string, url: string) => {
-        const newItem: PlaylistItem = {
-            id: `stream_${url}_${Date.now()}`,
-            name: `[STREAM] ${name}`,
-            path: url,
-            duration: Infinity,
-            formattedDuration: 'STREAM',
-            type: 'music',
-            isStream: true,
-        };
-        const insertIndex = currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
-        setPlaylist(p => {
-            const newP = [...p];
-            newP.splice(insertIndex, 0, newItem);
-            return newP;
-        });
-    }, [currentTrackIndex]);
-
-    const { upcomingEventInfo } = useScheduler({
-        events: schedulerEvents, libraryTree, playlist, setPlaylist,
-        currentTrackIndex, isPlaying, handleStop, setAutoPlay, setCurrentTrackIndex,
-        schedulerLastRan, setSchedulerLastRan,
-    });
-
-    // DB Persistence: Load on mount
-    useEffect(() => {
-        const runInit = async () => {
-            try {
-                await db.initDB();
-
-                // Tarefa 1: Carregar todas as configurações não relacionadas a arquivos.
-                try {
-                    const [
-                        loadedPlaylist, loadedCartwall, loadedScheduler, loadedTheme, loadedVolume, 
-                        loadedFade, loadedEncoders, loadedWeatherApiKey, loadedGeminiApiKey, loadedExchangeRateApiKey, loadedDuckingVol, 
-                        loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
-                        loadedRssUrl, loadedSchedulerLastRan,
-                        loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
-                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
-                    ] = await Promise.all([
-                        db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
-                        db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
-                        db.getVal<SchedulerEvent[]>('scheduler', 'mainScheduler'),
-                        db.getVal<string>('settings', 'activeTheme'),
-                        db.getVal<number>('settings', 'volume'),
-                        db.getVal<FadeSettings>('settings', 'fadeSettings'),
-                        db.getVal<Encoder[]>('settings', 'encoders'),
-                        db.getVal<string>('settings', 'openWeatherApiKey'),
-                        db.getVal<string>('settings', 'geminiApiKey'),
-                        db.getVal<string>('settings', 'exchangeRateApiKey'),
-                        db.getVal<number>('settings', 'duckingVolume'),
-                        db.getVal<boolean>('settings', 'duckingEnabled'),
-                        db.getVal<boolean>('settings', 'monitoringEnabled'),
-                        db.getVal<TickerModule[]>('settings', 'tickerModules'),
-                        db.getVal<string>('settings', 'rssFeedUrl'),
-                        db.getVal<Record<string, number>>('settings', 'schedulerLastRan'),
-                        db.getVal<RepetitionRules>('settings', 'repetitionRules'),
-                        db.getVal<LayoutMode>('settings', 'layoutMode'),
-                        db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
-                        db.getAllRadioPrograms(),
-                        db.getVal<DSPSettings>('settings', 'dspSettings'),
-                        db.getAllCommercialContracts(),
-                    ]);
-
-                    if (loadedPlaylist) setPlaylist(loadedPlaylist);
-                    if (loadedCartwall) setCartPads(loadedCartwall);
-                    if (loadedScheduler) setSchedulerEvents(loadedScheduler);
-                    if (loadedTheme) setActiveTheme(loadedTheme);
-                    if (loadedLayoutMode) setLayoutMode(loadedLayoutMode);
-                    if (loadedVolume !== undefined && loadedVolume !== null) setVolume(loadedVolume);
-                    // FIX: Merge loaded settings with defaults to prevent errors with new properties.
-                    if (loadedFade) setFadeSettings(prev => ({ ...prev, ...loadedFade }));
-                    if (loadedEncoders) setEncoders(loadedEncoders);
-                    if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
-                    if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
-                    if (loadedExchangeRateApiKey) setExchangeRateApiKey(loadedExchangeRateApiKey);
-                    if (loadedDuckingVol !== undefined && loadedDuckingVol !== null) setDuckingVolume(loadedDuckingVol);
-                    if (loadedDuckingEnabled !== undefined) setDuckingEnabled(loadedDuckingEnabled);
-                    if (loadedMonitoringEnabled !== undefined) setMonitoringEnabled(loadedMonitoringEnabled);
-                    if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
-                    if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
-                    // FIX: Merge loaded settings with defaults.
-                    if (loadedRepetitionRules) setRepetitionRules(prev => ({ ...prev, ...loadedRepetitionRules }));
-                    if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
-                    if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
-                    // FIX: Deep merge loaded DSP settings with defaults.
-                    if (loadedDSPSettings) {
-                        setDspSettings(prev => ({
-                            eq: { ...prev.eq, ...loadedDSPSettings.eq },
-                            compressor: { ...prev.compressor, ...loadedDSPSettings.compressor },
-                        }));
-                    }
-                    if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
-                    
-                    const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
-                    if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
-                        setTickerModules(loadedTickerModules);
-                    } else {
-                        setTickerModules(DEFAULT_TICKER_MODULES);
-                    }
-
-                } catch (error) {
-                    console.error("Error loading non-handle data from DB. Some settings may be reset.", error);
-                    // Continua a execução para carregar pelo menos a biblioteca
-                }
-
-                // Tarefa 2: Carregar os handles da biblioteca (com novo error handling)
-                try {
-                    const loadedHandles = await db.loadCategorizedHandles();
-                    if (loadedHandles) {
-                         setCategorizedHandles(loadedHandles);
-                    }
-                } catch (error) {
-                    console.error("Critical error loading library handles from DB. Library will be unavailable.", error);
-                    setLibraryLoadError(error as Error); // Ativa a UI de erro
-                    setCategorizedHandles(new Map()); // Garante que a biblioteca fique vazia
-                }
-
-                setIsLoadSuccessful(true); // Marca que o carregamento foi bem-sucedido
-            } catch (dbError) {
-                console.error("Critical DB Init Error:", dbError);
-                setConfirmation({
-                    isAlert: false,
-                    title: "Erro Crítico no Banco de Dados",
-                    message: "Não foi possível iniciar o banco de dados. Isso pode ser causado por dados corrompidos.\n\nPara corrigir, a aplicação pode apagar TODOS os dados locais (playlists, agendamentos, configurações) e recomeçar. Seus arquivos de áudio não serão afetados.\n\nDeseja apagar os dados e reiniciar a aplicação?",
-                    confirmText: "Sim, apagar e reiniciar",
-                    cancelText: "Fechar Aplicação",
-                    onConfirm: async () => {
-                        try {
-                            await db.repairDB();
-                            window.location.reload();
-                        } catch (repairError) {
-                            const repairErrorMessage = repairError instanceof Error ? repairError.message : String(repairError);
-                            setConfirmation({
-                                isAlert: true,
-                                title: "Falha na Reparação",
-                                message: `Não foi possível apagar o banco de dados. Por favor, feche a aplicação e tente apagar os dados manualmente através das ferramentas de desenvolvedor (F12 > Application > IndexedDB). Erro: ${repairErrorMessage}`,
-                                onConfirm: () => { window.close(); }
-                            });
-                        }
-                    },
-                    onCancel: () => {
-                        window.close();
-                    }
-                });
-            } finally {
-                setIsLoading(false);
-            }
-        };
-        
-        runInit();
-    }, []);
-
-    // --- DB Persistence: Save on change (agora com a proteção isLoadSuccessful) ---
-    useEffect(() => { 
-        if (!isLoading && isLoadSuccessful) {
-            const playlistToSave = playlist.filter(item => !item.transient);
-            db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlistToSave));
-        }
-    }, [playlist, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('cartwall', 'mainCartwall', stripFileObjects(cartPads)); }, [cartPads, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('scheduler', 'mainScheduler', schedulerEvents); }, [schedulerEvents, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'schedulerLastRan', schedulerLastRan); }, [schedulerLastRan, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'activeTheme', activeTheme); }, [activeTheme, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'layoutMode', layoutMode); }, [layoutMode, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'volume', volume); }, [volume, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'fadeSettings', fadeSettings); }, [fadeSettings, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'dspSettings', dspSettings); }, [dspSettings, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'geminiApiKey', geminiApiKey); }, [geminiApiKey, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingEnabled', duckingEnabled); }, [duckingEnabled, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'monitoringEnabled', monitoringEnabled); }, [monitoringEnabled, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'tickerModules', tickerModules); }, [tickerModules, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading, isLoadSuccessful]);
-    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading, isLoadSuccessful]);
-
-    useEffect(() => {
-        return () => {
-            Object.values(cartObjectUrlsRef.current).forEach(url => URL.revokeObjectURL(url));
-        }
-    }, []);
-
-    useEffect(() => { document.body.className = activeTheme; }, [activeTheme]);
-    
-    useEffect(() => {
-        return () => { audioContextRef.current?.close().catch(console.error); };
-    }, []); 
-
-    const isAnyCartPadPlaying = useMemo(() => cartPads.some(p => p.isPlaying), [cartPads]);
-
-    useEffect(() => {
-        setIsDucking(isMicActive || isAnyCartPadPlaying);
-    }, [isMicActive, isAnyCartPadPlaying]);
-
-    // EFEITO PARA CONTROLE SUAVE DE VOLUME (DUCKING)
-    useEffect(() => {
-        if (isTransitioningRef.current) return;
-
-        const DUCK_FADE_DOWN_DURATION = 0.8; // seconds
-        const DUCK_FADE_UP_DURATION = 1.2;   // seconds
-
-        const context = audioContextRef.current;
-        if (!context) return;
-
-        const now = context.currentTime;
-        const gainA = monitorPlayerGainNodeRefA.current;
-        const gainB = monitorPlayerGainNodeRefB.current;
-        const gainVoz = monitorVozBrasilGainNodeRef.current;
-        const gainCartwall = monitorCartwallGainNodeRef.current;
-
-        const applyRamp = (gainNode: GainNode | null, targetVolume: number, duration: number) => {
-            if (gainNode) {
-                gainNode.gain.cancelScheduledValues(now);
-                gainNode.gain.setValueAtTime(gainNode.gain.value, now); // Start from current value
-                gainNode.gain.linearRampToValueAtTime(targetVolume, now + duration);
-            }
-        };
-
-        if (isDucking && duckingEnabled) {
-            applyRamp(gainA, duckingVolume, DUCK_FADE_DOWN_DURATION);
-            applyRamp(gainB, duckingVolume, DUCK_FADE_DOWN_DURATION);
-        } else {
-            applyRamp(gainA, volume, DUCK_FADE_UP_DURATION);
-            applyRamp(gainB, volume, DUCK_FADE_UP_DURATION);
-        }
-
-        // Cartwall e Voz do Brasil não são afetados pelo ducking, apenas pelo volume principal
-        if (gainVoz) {
-            gainVoz.gain.cancelScheduledValues(now);
-            gainVoz.gain.value = volume;
-        }
-        if (gainCartwall) {
-            gainCartwall.gain.cancelScheduledValues(now);
-            gainCartwall.gain.value = volume;
-        }
-    
-    }, [volume, isDucking, duckingEnabled, duckingVolume]);
-
-    // FIX: This useEffect now correctly routes the microphone audio to the broadcast
-    // and monitor buses, bypassing the main program mix to prevent unwanted feedback.
-    // It also properly handles the compressor state, ensuring the monitor path
-    // works whether the compressor is enabled or not.
-    useEffect(() => {
-        const context = audioContextRef.current;
-        const broadcastBus = broadcastMixBusRef.current;
-        const compressor = micCompressorNodeRef.current;
-        const monitorGain = micMonitorGainNodeRef.current;
-    
-        const cleanup = () => {
-            // Disconnect everything to be safe on re-run or unmount.
-            if (micSourceNodeRef.current) {
-                try { micSourceNodeRef.current.disconnect(); } catch (e) {}
-                micSourceNodeRef.current = null;
-            }
-            if (compressor) {
-                // A single disconnect removes all outgoing connections.
-                try { compressor.disconnect(); } catch (e) {}
-            }
-        };
-    
-        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain) {
-            const source = context.createMediaStreamSource(micStreamRef.current);
-            micSourceNodeRef.current = source;
-            
-            if (compressorEnabled) {
-                // Path WITH compressor: source -> compressor -> [broadcastBus, monitorGain]
-                source.connect(compressor);
-                compressor.connect(broadcastBus); // To broadcast
-                compressor.connect(monitorGain);  // To monitor
-            } else {
-                // Path WITHOUT compressor: source -> [broadcastBus, monitorGain]
-                source.connect(broadcastBus); // To broadcast
-                source.connect(monitorGain);  // To monitor
-            }
-        }
-        
-        return cleanup;
-    }, [isMicActive, compressorEnabled, micStreamRef.current]);
-
-    useEffect(() => {
-        const monitorGain = micMonitorGainNodeRef.current;
-        if (monitorGain) {
-            monitorGain.gain.value = (isMicActive && monitoringEnabled) ? 1.0 : 0.0;
-        }
-    }, [isMicActive, monitoringEnabled]);
 
     const handleNextTrack = useCallback(async (isManualSkip = false) => {
         if (isTransitioningRef.current && isManualSkip) {
@@ -1038,7 +544,7 @@ export const App = () => {
         setAutoPlay(true);
     
     }, [playlist, currentTrackIndex, playedTracks, repeatMode, handleStop, isDucking, duckingEnabled, volume]);
-    
+
     const handleStopVozDoBrasil = useCallback(() => {
         if (vozBrasilAudioRef.current) {
             vozBrasilAudioRef.current.pause();
@@ -1056,7 +562,7 @@ export const App = () => {
             handleNextTrack(true);
         }
     }, [handleNextTrack]);
-    
+
     const handleTrackEnd = useCallback(() => {
         if (isTransitioningRef.current) return;
 
@@ -1070,27 +576,7 @@ export const App = () => {
             handleNextTrack(false);
         }
     }, [currentTrack, handleNextTrack, repeatMode]);
-    
-    useEffect(() => {
-        if (isVozBrasilActive && vozBrasilRemainingTime > 0) {
-            vozBrasilTimerRef.current = window.setInterval(() => {
-                setVozBrasilRemainingTime(prev => {
-                    if (prev <= 1) {
-                        handleStopVozDoBrasil();
-                        return 0;
-                    }
-                    return prev - 1;
-                });
-            }, 1000);
-        }
-        return () => {
-            if (vozBrasilTimerRef.current) {
-                clearInterval(vozBrasilTimerRef.current);
-                vozBrasilTimerRef.current = null;
-            }
-        };
-    }, [isVozBrasilActive, vozBrasilRemainingTime, handleStopVozDoBrasil]);
-    
+
     const playNextVozDoBrasilStream = useCallback(async (urls: string[], index: number) => {
         if (index >= urls.length) {
             setConfirmation({
@@ -1119,7 +605,7 @@ export const App = () => {
             playNextVozDoBrasilStream(urls, index + 1);
         }
     }, [handleStopVozDoBrasil]);
-    
+
     const handleStartVozDoBrasil = useCallback(() => {
         ensureAudioContext();
         const wasPlaying = isPlaying;
@@ -1134,6 +620,541 @@ export const App = () => {
         playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 0);
     }, [isPlaying, currentTrackIndex, playNextVozDoBrasilStream, ensureAudioContext]);
 
+    const handlePlayPause = () => {
+        ensureAudioContext();
+        if (isPlaying && 'speechSynthesis' in window) {
+            speechSynthesis.cancel();
+        }
+        const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+        if (!audio) return;
+
+        if (isPlaying) {
+            audio.pause();
+            setIsPlaying(false);
+        } else {
+            if (currentTrack) {
+                audio.play().then(() => setIsPlaying(true));
+            } else if (playlist.length > 0) {
+                const findNextPlayableIndex = (startIndex: number): number => {
+                    for (let i = startIndex; i < playlist.length; i++) {
+                        const item = playlist[i];
+                        if (!playedTracks.has(item.id) && !item.isOffline && !item.isDuplicate) {
+                            return i;
+                        }
+                    }
+                    return -1;
+                };
+                const firstPlayable = findNextPlayableIndex(0);
+                if (firstPlayable !== -1) {
+                    setCurrentTrackIndex(firstPlayable);
+                    setAutoPlay(true);
+                }
+            }
+        }
+    };
+    
+    const handleSelectTrack = (index: number) => {
+        ensureAudioContext();
+        if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
+    
+        const newPlayedTracks = new Set<string>();
+        for (let i = 0; i < index; i++) {
+            newPlayedTracks.add(playlist[i].id);
+        }
+        setPlayedTracks(newPlayedTracks);
+    
+        if (currentTrackIndex === index) return;
+    
+        setCurrentTrackIndex(index);
+        setAutoPlay(true);
+    };
+
+    const handlePrevTrack = () => {
+        if (currentTime > 3) {
+            if (audioRefA.current) audioRefA.current.currentTime = 0;
+            if (audioRefB.current) audioRefB.current.currentTime = 0;
+        } else {
+            const prevIndex = playlist.slice(0, currentTrackIndex).reverse().findIndex(t => !t.isOffline);
+            if(prevIndex !== -1) {
+                const actualIndex = currentTrackIndex - 1 - prevIndex;
+                 setCurrentTrackIndex(actualIndex);
+                 setAutoPlay(true);
+            }
+        }
+    };
+    
+    const handleInsertStream = useCallback((name: string, url: string) => {
+        const newItem: PlaylistItem = {
+            id: `stream_${url}_${Date.now()}`,
+            name: `[STREAM] ${name}`,
+            path: url,
+            duration: Infinity,
+            formattedDuration: 'STREAM',
+            type: 'music',
+            isStream: true,
+        };
+        const insertIndex = currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
+        setPlaylist(p => {
+            const newP = [...p];
+            newP.splice(insertIndex, 0, newItem);
+            return newP;
+        });
+    }, [currentTrackIndex]);
+
+    const { upcomingEventInfo } = useScheduler({
+        events: schedulerEvents, libraryTree, playlist, setPlaylist,
+        currentTrackIndex, isPlaying, handleStop, setAutoPlay, setCurrentTrackIndex,
+        schedulerLastRan, setSchedulerLastRan,
+    });
+
+    const handleClearLibraryHandles = useCallback(() => {
+        setConfirmation({
+            title: "Limpar Registos da Biblioteca",
+            message: "Tem certeza de que deseja limpar os registos de pastas da biblioteca?\n\nIsto não excluirá seus arquivos, apenas removerá as conexões no ROADIC. Você precisará adicioná-las novamente.",
+            onConfirm: async () => {
+                try {
+                    setConfirmation(null); 
+                    await db.clearStore('categorizedHandles');
+                    setCategorizedHandles(new Map()); 
+                    setLibraryTree({}); 
+                    setLibraryLoadError(null);      
+                    setConfirmation({ 
+                        title: "Biblioteca Limpa",
+                        message: "Os registos foram limpos com sucesso. Agora você pode adicionar suas pastas novamente.",
+                        isAlert: true,
+                        onConfirm: () => setConfirmation(null)
+                    });
+                } catch (error) {
+                    console.error("Failed to clear library handles:", error);
+                    setConfirmation({
+                        title: "Erro",
+                        message: "Não foi possível limpar os registos da biblioteca. Tente recarregar a aplicação.",
+                        isAlert: true,
+                        onConfirm: () => setConfirmation(null)
+                    });
+                }
+            },
+            onCancel: () => setConfirmation(null),
+            confirmButtonClass: 'btn-confirm-delete',
+        });
+    }, []);
+    
+    const triggerSilenceFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
+        if (isTransitioningRef.current) return;
+        
+        console.log(`[Silence Fade] 🎵→🎶 Iniciando fade automático: "${currentTrack?.name}" → "${nextTrack.name}"`);
+        isTransitioningRef.current = true;
+
+        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+        const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
+        const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
+        const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
+        const context = audioContextRef.current;
+
+        if (!context || !activeAudio || !inactiveAudio || !activeGain || !inactiveGain) {
+            isTransitioningRef.current = false;
+            return;
+        }
+        
+        const emergencyFadeDuration = fadeSettings.emergencyFadeOut || 1.5;
+        const now = context.currentTime;
+
+        activeGain.gain.cancelScheduledValues(now);
+        activeGain.gain.setValueAtTime(activeGain.gain.value, now);
+        activeGain.gain.linearRampToValueAtTime(0, now + emergencyFadeDuration);
+
+        if (nextTrack.file) {
+            inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+        } else if (nextTrack.path) {
+            const fileUrl = toFileURL(nextTrack.path);
+            if (fileUrl) inactiveAudio.src = fileUrl;
+        }
+
+        setTimeout(() => {
+            if (activeAudio) activeAudio.pause();
+            
+            inactiveAudio.currentTime = 0;
+            inactiveAudio.play().catch(console.error);
+            
+            const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
+            inactiveGain.gain.setValueAtTime(targetVolume, context.currentTime);
+            
+            setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
+            setCurrentTrackIndex(nextIndex);
+            activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
+            
+            silenceDetectionRef.current.isMonitoring = false;
+            silenceDetectionRef.current.silenceStartTime = null;
+            isTransitioningRef.current = false;
+            
+        }, emergencyFadeDuration * 1000);
+
+    }, [currentTrack, fadeSettings, isDucking, duckingEnabled, volume]);
+
+    const checkAudioLevels = useCallback(() => {
+        const analyser = masterAnalyserNodeRef.current;
+        const detection = silenceDetectionRef.current;
+        const currentPlayingTrack = playlist[currentTrackIndex] || null;
+
+        if (!analyser || !isPlaying || !currentPlayingTrack || isTransitioningRef.current) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        if (currentPlayingTrack.type !== 'music' || currentPlayingTrack.isStream || currentPlayingTrack.isSnippet) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        const nextPlayableIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline && !track.isDuplicate);
+        if (nextPlayableIndex === -1) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        const nextTrack = playlist[nextPlayableIndex];
+        const shouldMonitor = fadeSettings.musicToJingleFade && (nextTrack.type === 'vignette' || nextTrack.type === 'commercial');
+        if (!shouldMonitor) {
+            detection.isMonitoring = false;
+            return;
+        }
+
+        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+        if (!activeAudio || !isFinite(activeAudio.duration)) return;
+
+        const analysisWindow = fadeSettings.jingleAnalysisWindow || 10;
+        const timeRemaining = activeAudio.duration - activeAudio.currentTime;
+
+        if (timeRemaining > analysisWindow) {
+            detection.isMonitoring = false;
+            return;
+        }
+        
+        if (!detection.audioBuffer) {
+            detection.audioBuffer = new Float32Array(analyser.fftSize);
+        }
+        analyser.getFloatTimeDomainData(detection.audioBuffer);
+
+        let sum = 0.0;
+        for (let i = 0; i < detection.audioBuffer.length; i++) {
+            sum += detection.audioBuffer[i] * detection.audioBuffer[i];
+        }
+        const rms = Math.sqrt(sum / detection.audioBuffer.length);
+        const db = 20 * Math.log10(rms || 0.0001);
+
+        const silenceThreshold = fadeSettings.jingleSilenceThreshold || -40;
+        const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 2.0) * 1000;
+        const now = performance.now();
+
+        if (db < silenceThreshold) {
+            if (detection.silenceStartTime === null) {
+                detection.silenceStartTime = now;
+            } else if (now - detection.silenceStartTime >= maxSilenceDuration) {
+                triggerSilenceFade(nextTrack, nextPlayableIndex);
+            }
+        } else {
+            detection.silenceStartTime = null;
+        }
+    }, [isPlaying, playlist, currentTrackIndex, fadeSettings, triggerSilenceFade]);
+
+    useEffect(() => {
+        const { eq, compressor } = dspSettings;
+        const context = audioContextRef.current;
+        if (!context) return;
+        
+        eqFilterNodesRef.current.forEach((filter, index) => {
+            const freq = EQ_BANDS[index];
+            const gain = eq.enabled ? (eq.bands[freq.toString()] || 0) : 0;
+            filter.gain.setTargetAtTime(gain, context.currentTime, 0.01);
+        });
+
+        const compNode = dspCompressorNodeRef.current;
+        if (compNode) {
+            if (compressor.enabled) {
+                compNode.threshold.setTargetAtTime(compressor.threshold, context.currentTime, 0.01);
+                compNode.knee.setTargetAtTime(compressor.knee, context.currentTime, 0.01);
+                compNode.ratio.setTargetAtTime(compressor.ratio, context.currentTime, 0.01);
+                compNode.attack.setTargetAtTime(compressor.attack, context.currentTime, 0.01);
+                compNode.release.setTargetAtTime(compressor.release, context.currentTime, 0.01);
+            } else {
+                compNode.threshold.setTargetAtTime(0, context.currentTime, 0.01);
+                compNode.knee.setTargetAtTime(0, context.currentTime, 0.01);
+                compNode.ratio.setTargetAtTime(1, context.currentTime, 0.01);
+                compNode.attack.setTargetAtTime(0, context.currentTime, 0.01);
+                compNode.release.setTargetAtTime(0.1, context.currentTime, 0.01);
+            }
+        }
+
+    }, [dspSettings]);
+    
+    useEffect(() => {
+        const runInit = async () => {
+            try {
+                await db.initDB();
+
+                try {
+                    const [
+                        loadedPlaylist, loadedCartwall, loadedScheduler, loadedTheme, loadedVolume, 
+                        loadedFade, loadedEncoders, loadedWeatherApiKey, loadedGeminiApiKey, loadedExchangeRateApiKey, loadedDuckingVol, 
+                        loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
+                        loadedRssUrl, loadedSchedulerLastRan,
+                        loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
+                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
+                    ] = await Promise.all([
+                        db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
+                        db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
+                        db.getVal<SchedulerEvent[]>('scheduler', 'mainScheduler'),
+                        db.getVal<string>('settings', 'activeTheme'),
+                        db.getVal<number>('settings', 'volume'),
+                        db.getVal<FadeSettings>('settings', 'fadeSettings'),
+                        db.getVal<Encoder[]>('settings', 'encoders'),
+                        db.getVal<string>('settings', 'openWeatherApiKey'),
+                        db.getVal<string>('settings', 'geminiApiKey'),
+                        db.getVal<string>('settings', 'exchangeRateApiKey'),
+                        db.getVal<number>('settings', 'duckingVolume'),
+                        db.getVal<boolean>('settings', 'duckingEnabled'),
+                        db.getVal<boolean>('settings', 'monitoringEnabled'),
+                        db.getVal<TickerModule[]>('settings', 'tickerModules'),
+                        db.getVal<string>('settings', 'rssFeedUrl'),
+                        db.getVal<Record<string, number>>('settings', 'schedulerLastRan'),
+                        db.getVal<RepetitionRules>('settings', 'repetitionRules'),
+                        db.getVal<LayoutMode>('settings', 'layoutMode'),
+                        db.getVal<Record<string, string>>('settings', 'folderSubcategoryMap'),
+                        db.getAllRadioPrograms(),
+                        db.getVal<DSPSettings>('settings', 'dspSettings'),
+                        db.getAllCommercialContracts(),
+                    ]);
+
+                    if (loadedPlaylist) setPlaylist(loadedPlaylist);
+                    if (loadedCartwall) setCartPads(loadedCartwall);
+                    if (loadedScheduler) setSchedulerEvents(loadedScheduler);
+                    if (loadedTheme) setActiveTheme(loadedTheme);
+                    if (loadedLayoutMode) setLayoutMode(loadedLayoutMode);
+                    if (loadedVolume !== undefined && loadedVolume !== null) setVolume(loadedVolume);
+                    if (loadedFade) setFadeSettings(prev => ({ ...prev, ...loadedFade }));
+                    if (loadedEncoders) setEncoders(loadedEncoders);
+                    if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
+                    if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
+                    if (loadedExchangeRateApiKey) setExchangeRateApiKey(loadedExchangeRateApiKey);
+                    if (loadedDuckingVol !== undefined && loadedDuckingVol !== null) setDuckingVolume(loadedDuckingVol);
+                    if (loadedDuckingEnabled !== undefined) setDuckingEnabled(loadedDuckingEnabled);
+                    if (loadedMonitoringEnabled !== undefined) setMonitoringEnabled(loadedMonitoringEnabled);
+                    if (loadedRssUrl) setRssFeedUrl(loadedRssUrl);
+                    if (loadedSchedulerLastRan) setSchedulerLastRan(loadedSchedulerLastRan);
+                    if (loadedRepetitionRules) setRepetitionRules(prev => ({ ...prev, ...loadedRepetitionRules }));
+                    if (loadedSubMap) setFolderSubcategoryMap(loadedSubMap);
+                    if (loadedRadioPrograms) setRadioPrograms(loadedRadioPrograms);
+                    if (loadedDSPSettings) {
+                        setDspSettings(prev => ({
+                            eq: { ...prev.eq, ...loadedDSPSettings.eq },
+                            compressor: { ...prev.compressor, ...loadedDSPSettings.compressor },
+                        }));
+                    }
+                    if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
+                    
+                    const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
+                    if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
+                        setTickerModules(loadedTickerModules);
+                    } else {
+                        setTickerModules(DEFAULT_TICKER_MODULES);
+                    }
+
+                } catch (error) {
+                    console.error("Error loading non-handle data from DB. Some settings may be reset.", error);
+                }
+
+                try {
+                    const loadedHandles = await db.loadCategorizedHandles();
+                    if (loadedHandles) {
+                         setCategorizedHandles(loadedHandles);
+                    }
+                } catch (error) {
+                    console.error("Critical error loading library handles from DB. Library will be unavailable.", error);
+                    setLibraryLoadError(error as Error); 
+                    setCategorizedHandles(new Map()); 
+                }
+
+                setIsLoadSuccessful(true); 
+            } catch (dbError) {
+                console.error("Critical DB Init Error:", dbError);
+                setConfirmation({
+                    isAlert: false,
+                    title: "Erro Crítico no Banco de Dados",
+                    message: "Não foi possível iniciar o banco de dados. Isso pode ser causado por dados corrompidos.\n\nPara corrigir, a aplicação pode apagar TODOS os dados locais (playlists, agendamentos, configurações) e recomeçar. Seus arquivos de áudio não serão afetados.\n\nDeseja apagar os dados e reiniciar a aplicação?",
+                    confirmText: "Sim, apagar e reiniciar",
+                    cancelText: "Fechar Aplicação",
+                    onConfirm: async () => {
+                        try {
+                            await db.repairDB();
+                            window.location.reload();
+                        } catch (repairError) {
+                            const repairErrorMessage = repairError instanceof Error ? repairError.message : String(repairError);
+                            setConfirmation({
+                                isAlert: true,
+                                title: "Falha na Reparação",
+                                message: `Não foi possível apagar o banco de dados. Por favor, feche a aplicação e tente apagar os dados manualmente através das ferramentas de desenvolvedor (F12 > Application > IndexedDB). Erro: ${repairErrorMessage}`,
+                                onConfirm: () => { window.close(); }
+                            });
+                        }
+                    },
+                    onCancel: () => {
+                        window.close();
+                    }
+                });
+            } finally {
+                setIsLoading(false);
+            }
+        };
+        
+        runInit();
+    }, []);
+
+    useEffect(() => { 
+        if (!isLoading && isLoadSuccessful) {
+            const playlistToSave = playlist.filter(item => !item.transient);
+            db.setVal('playlist', 'currentPlaylist', stripFileObjects(playlistToSave));
+        }
+    }, [playlist, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('cartwall', 'mainCartwall', stripFileObjects(cartPads)); }, [cartPads, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('scheduler', 'mainScheduler', schedulerEvents); }, [schedulerEvents, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'schedulerLastRan', schedulerLastRan); }, [schedulerLastRan, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'activeTheme', activeTheme); }, [activeTheme, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'layoutMode', layoutMode); }, [layoutMode, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'volume', volume); }, [volume, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'fadeSettings', fadeSettings); }, [fadeSettings, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'dspSettings', dspSettings); }, [dspSettings, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'geminiApiKey', geminiApiKey); }, [geminiApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingEnabled', duckingEnabled); }, [duckingEnabled, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'monitoringEnabled', monitoringEnabled); }, [monitoringEnabled, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'tickerModules', tickerModules); }, [tickerModules, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading, isLoadSuccessful]);
+
+    useEffect(() => {
+        return () => {
+            Object.values(cartObjectUrlsRef.current).forEach(url => URL.revokeObjectURL(url));
+        }
+    }, []);
+
+    useEffect(() => { document.body.className = activeTheme; }, [activeTheme]);
+    
+    useEffect(() => {
+        return () => { audioContextRef.current?.close().catch(console.error); };
+    }, []); 
+
+    const isAnyCartPadPlaying = useMemo(() => cartPads.some(p => p.isPlaying), [cartPads]);
+
+    useEffect(() => {
+        setIsDucking(isMicActive || isAnyCartPadPlaying);
+    }, [isMicActive, isAnyCartPadPlaying]);
+
+    useEffect(() => {
+        if (isTransitioningRef.current) return;
+
+        const DUCK_FADE_DOWN_DURATION = 0.8; 
+        const DUCK_FADE_UP_DURATION = 1.2;   
+
+        const context = audioContextRef.current;
+        if (!context) return;
+
+        const now = context.currentTime;
+        const gainA = monitorPlayerGainNodeRefA.current;
+        const gainB = monitorPlayerGainNodeRefB.current;
+        const gainVoz = monitorVozBrasilGainNodeRef.current;
+        const gainCartwall = monitorCartwallGainNodeRef.current;
+
+        const applyRamp = (gainNode: GainNode | null, targetVolume: number, duration: number) => {
+            if (gainNode) {
+                gainNode.gain.cancelScheduledValues(now);
+                gainNode.gain.setValueAtTime(gainNode.gain.value, now); 
+                gainNode.gain.linearRampToValueAtTime(targetVolume, now + duration);
+            }
+        };
+
+        if (isDucking && duckingEnabled) {
+            applyRamp(gainA, duckingVolume, DUCK_FADE_DOWN_DURATION);
+            applyRamp(gainB, duckingVolume, DUCK_FADE_DOWN_DURATION);
+        } else {
+            applyRamp(gainA, volume, DUCK_FADE_UP_DURATION);
+            applyRamp(gainB, volume, DUCK_FADE_UP_DURATION);
+        }
+
+        if (gainVoz) {
+            gainVoz.gain.cancelScheduledValues(now);
+            gainVoz.gain.value = volume;
+        }
+        if (gainCartwall) {
+            gainCartwall.gain.cancelScheduledValues(now);
+            gainCartwall.gain.value = volume;
+        }
+    
+    }, [volume, isDucking, duckingEnabled, duckingVolume]);
+
+    useEffect(() => {
+        const context = audioContextRef.current;
+        const broadcastBus = broadcastMixBusRef.current;
+        const compressor = micCompressorNodeRef.current;
+        const monitorGain = micMonitorGainNodeRef.current;
+    
+        const cleanup = () => {
+            if (micSourceNodeRef.current) {
+                try { micSourceNodeRef.current.disconnect(); } catch (e) {}
+                micSourceNodeRef.current = null;
+            }
+            if (compressor) {
+                try { compressor.disconnect(); } catch (e) {}
+            }
+        };
+    
+        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain) {
+            const source = context.createMediaStreamSource(micStreamRef.current);
+            micSourceNodeRef.current = source;
+            
+            if (compressorEnabled) {
+                source.connect(compressor);
+                compressor.connect(broadcastBus); 
+                compressor.connect(monitorGain);  
+            } else {
+                source.connect(broadcastBus); 
+                source.connect(monitorGain);  
+            }
+        }
+        
+        return cleanup;
+    }, [isMicActive, compressorEnabled, micStreamRef.current]);
+
+    useEffect(() => {
+        const monitorGain = micMonitorGainNodeRef.current;
+        if (monitorGain) {
+            monitorGain.gain.value = (isMicActive && monitoringEnabled) ? 1.0 : 0.0;
+        }
+    }, [isMicActive, monitoringEnabled]);
+    
+    useEffect(() => {
+        if (isVozBrasilActive && vozBrasilRemainingTime > 0) {
+            vozBrasilTimerRef.current = window.setInterval(() => {
+                setVozBrasilRemainingTime(prev => {
+                    if (prev <= 1) {
+                        handleStopVozDoBrasil();
+                        return 0;
+                    }
+                    return prev - 1;
+                });
+            }, 1000);
+        }
+        return () => {
+            if (vozBrasilTimerRef.current) {
+                clearInterval(vozBrasilTimerRef.current);
+                vozBrasilTimerRef.current = null;
+            }
+        };
+    }, [isVozBrasilActive, vozBrasilRemainingTime, handleStopVozDoBrasil]);
+    
     const generateTeaserItems = useCallback(async (config: TeaserConfig, playlistSnapshot: PlaylistItem[], snapshotIndex: number): Promise<PlaylistItem[]> => {
         const {
             openingVignettePath, closingVignettePath, lookAheadCount,
@@ -1240,46 +1261,39 @@ export const App = () => {
         return null;
     }, [libraryTree]);
 
-    // *** ALTERAÇÃO PARA O RELATÓRIO DE GÊNERO ***
     const findSubcategoryForPath = useCallback((path: string): string | undefined => {
         const musicCategory = libraryTree['Músicas'];
         if (!musicCategory || Array.isArray(musicCategory)) {
-            return undefined; // A categoria 'Músicas' não existe ou está no formato antigo
+            return undefined;
         }
         
         const normalizedPath = normPath(path);
         
-        // Itera sobre as subcategorias (gêneros)
         for (const [subcategory, rootNodes] of Object.entries(musicCategory)) {
-            // Itera sobre as pastas raiz dentro de cada subcategoria
             for (const rootNode of rootNodes) {
                 if (normalizedPath.startsWith(normPath(rootNode.path))) {
-                    return subcategory; // Encontrou a subcategoria correspondente
+                    return subcategory; 
                 }
             }
         }
         
-        return undefined; // Não encontrou
+        return undefined; 
     }, [libraryTree]);
 
     const resolvePlaylistItemType = useCallback((node: FileNode | null): PlaylistItem['type'] => {
         if (node) {
-            // Priority 1: Check by folder category. This is the most reliable method.
             const category = findCategoryForPath(node.path);
             if (category) {
                 if (category === 'Spots Comerciais') return 'commercial';
                 if (VIGNETTE_CATEGORIES.includes(category)) return 'vignette';
-                // If the folder is explicitly categorized as 'Músicas', we trust that over the filename.
                 if (category === 'Músicas') return 'music';
             }
     
-            // Priority 2: Guess from filename as a fallback.
             const metadata = extractMetadataFromPath(node.path, node.name);
             if (metadata.detectedType) {
                 return metadata.detectedType;
             }
         }
-        // Default to music if no other type can be determined.
         return 'music';
     }, [findCategoryForPath]);
 
@@ -1374,7 +1388,6 @@ export const App = () => {
                 
                 const isTransient = schedulerEvent.action === 'bloco_comercial';
                 
-                // --- SOLUÇÃO: Usar o Map para garantir que os IDs sejam únicos para cada caminho ---
                 const pathCounter = new Map<string, number>();
 
                 const resolvedItems = await Promise.all(
@@ -1382,7 +1395,6 @@ export const App = () => {
                         const node = findNodeByPath(pItem.path, libraryTree);
                         const itemType = resolvePlaylistItemType(node);
                         
-                        // --- SOLUÇÃO: Lógica de criação de ID determinístico ---
                         const count = (pathCounter.get(pItem.path) || 0) + 1;
                         pathCounter.set(pItem.path, count);
                         const deterministicId = `pl_item_${pItem.path}_${count}`;
@@ -1463,7 +1475,7 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-// FIX: The 'config' variable was not defined. It should be 'teaserConfig'.
+             // FIX: The variable 'config' was not defined. It should be 'teaserConfig'.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
@@ -1494,7 +1506,6 @@ export const App = () => {
         return true;
     }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil, resolvePlaylistItemType]);
     
-    // Efeito principal de reprodução
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
@@ -1502,11 +1513,9 @@ export const App = () => {
             ensureAudioContext();
             if (!currentTrack || !activeAudio || isVozBrasilActive) return;
 
-            // FIX: Check for placeholder types before assigning to a logType that does not support them.
-            // This prevents a TypeScript error and ensures placeholders are not logged.
             if (currentTrack.duration > 0 && !currentTrack.isResolving) {
                 if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
-                    return; // Do not log placeholders
+                    return; 
                 }
                 
                 let logType: PlaybackLogEntry['type'] = currentTrack.type;
@@ -1526,7 +1535,7 @@ export const App = () => {
                     artist: logType === 'music' ? (currentTrack.artist || null) : null,
                     duration: currentTrack.duration,
                     category: category || undefined,
-                    genre: genre, // *** ALTERAÇÃO PARA O RELATÓRIO DE GÊNERO ***
+                    genre: genre,
                 });
             }
     
@@ -1599,7 +1608,6 @@ export const App = () => {
         runPlayback();
     }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
 
-    // Efeito para Transições Automáticas (Crossfade)
     useEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
@@ -1663,7 +1671,6 @@ export const App = () => {
         }
     }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, isDucking, duckingEnabled, volume]);
 
-    // NOVO: Efeito para o loop de detecção de silêncio
     useEffect(() => {
         if (!fadeSettings.musicToJingleFade) {
             silenceDetectionRef.current.isMonitoring = false;
@@ -1672,7 +1679,7 @@ export const App = () => {
 
         const intervalId = setInterval(() => {
             checkAudioLevels();
-        }, 250); // Analisa 4x por segundo
+        }, 250);
 
         return () => {
             clearInterval(intervalId);
@@ -1698,224 +1705,13 @@ export const App = () => {
             handleNextTrack(true);
         }
     };
-
-    const handlePlayPause = () => {
-        ensureAudioContext();
-        if (isPlaying && 'speechSynthesis' in window) {
-            speechSynthesis.cancel();
-        }
-        const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
-        if (!audio) return;
-
-        if (isPlaying) {
-            audio.pause();
-            setIsPlaying(false);
-        } else {
-            if (currentTrack) {
-                audio.play().then(() => setIsPlaying(true));
-            } else if (playlist.length > 0) {
-                const findNextPlayableIndex = (startIndex: number): number => {
-                    for (let i = startIndex; i < playlist.length; i++) {
-                        const item = playlist[i];
-                        if (!playedTracks.has(item.id) && !item.isOffline && !item.isDuplicate) {
-                            return i;
-                        }
-                    }
-                    return -1;
-                };
-                const firstPlayable = findNextPlayableIndex(0);
-                if (firstPlayable !== -1) {
-                    setCurrentTrackIndex(firstPlayable);
-                    setAutoPlay(true);
-                }
-            }
-        }
-    };
     
-    const handleSelectTrack = (index: number) => {
-        ensureAudioContext();
-        if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
-    
-        const newPlayedTracks = new Set<string>();
-        for (let i = 0; i < index; i++) {
-            newPlayedTracks.add(playlist[i].id);
-        }
-        setPlayedTracks(newPlayedTracks);
-    
-        // Se a faixa já estiver tocando, não faz nada
-        if (currentTrackIndex === index) return;
-    
-        setCurrentTrackIndex(index);
-        setAutoPlay(true);
-    };
-
-    const handlePrevTrack = () => {
-        if (currentTime > 3) {
-            if (audioRefA.current) audioRefA.current.currentTime = 0;
-            if (audioRefB.current) audioRefB.current.currentTime = 0;
-        } else {
-            const prevIndex = playlist.slice(0, currentTrackIndex).reverse().findIndex(t => !t.isOffline);
-            if(prevIndex !== -1) {
-                const actualIndex = currentTrackIndex - 1 - prevIndex;
-                 setCurrentTrackIndex(actualIndex);
-                 setAutoPlay(true);
-            }
-        }
-    };
-
-    const handleShufflePlaylist = (mode: 'standard' | 'alternating' | 'preserve-vignettes') => {
-        setPlaylist(prev => {
-            const startIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
-            if (prev.length - startIndex < 2) return prev;
-
-            const untouchedPart = prev.slice(0, startIndex);
-            const toShufflePart = prev.slice(startIndex);
-
-            let shuffledPart: PlaylistItem[];
-
-            if (mode === 'standard') {
-                shuffledPart = [...toShufflePart];
-                for (let i = shuffledPart.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
-                }
-            } else if (mode === 'preserve-vignettes') {
-                const musicToShuffle: PlaylistItem[] = [];
-                const nonMusicItems: { index: number; item: PlaylistItem }[] = [];
-
-                toShufflePart.forEach((item, index) => {
-                    if (item.type === 'music' && !item.isSnippet) {
-                        musicToShuffle.push(item);
-                    } else {
-                        nonMusicItems.push({ index, item });
-                    }
-                });
-
-                for (let i = musicToShuffle.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [musicToShuffle[i], musicToShuffle[j]] = [musicToShuffle[j], musicToShuffle[i]];
-                }
-
-                const result: PlaylistItem[] = [];
-                let musicIdx = 0;
-                for (let i = 0; i < toShufflePart.length; i++) {
-                    const nonMusicItem = nonMusicItems.find(nm => nm.index === i);
-                    if (nonMusicItem) {
-                        result.push(nonMusicItem.item);
-                    } else {
-                        if (musicIdx < musicToShuffle.length) {
-                            result.push(musicToShuffle[musicIdx]);
-                            musicIdx++;
-                        }
-                    }
-                }
-                shuffledPart = result;
-            } else { // alternating
-                const groups = new Map<string, PlaylistItem[]>();
-                toShufflePart.forEach(track => {
-                    const key = track.sourceFolderPath || (track.path.includes('/') ? track.path.substring(0, track.path.lastIndexOf('/')) : track.path) || 'unknown';
-                    if (!groups.has(key)) {
-                        groups.set(key, []);
-                    }
-                    groups.get(key)!.push(track);
-                });
-
-                if (groups.size <= 1) {
-                    shuffledPart = [...toShufflePart];
-                    for (let i = shuffledPart.length - 1; i > 0; i--) {
-                        const j = Math.floor(Math.random() * (i + 1));
-                        [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
-                    }
-                } else {
-                    groups.forEach(group => {
-                        for (let i = group.length - 1; i > 0; i--) {
-                            const j = Math.floor(Math.random() * (i + 1));
-                            [group[i], group[j]] = [group[j], group[i]];
-                        }
-                    });
-
-                    shuffledPart = [];
-                    const groupArrays = Array.from(groups.values());
-                    let maxLength = 0;
-                    groupArrays.forEach(arr => {
-                        if (arr.length > maxLength) {
-                            maxLength = arr.length;
-                        }
-                    });
-
-                    for (let i = 0; i < maxLength; i++) {
-                        for (const group of groupArrays) {
-                            if (i < group.length) {
-                                shuffledPart.push(group[i]);
-                            }
-                        }
-                    }
-                }
-            }
-
-            const newPlaylist = [...untouchedPart, ...shuffledPart];
-
-            if (!isPlaying) {
-                setCurrentTrackIndex(0);
-                setAutoPlay(false);
-                setPlayedTracks(new Set());
-            }
-
-            return newPlaylist;
-        });
-    };
-
-    const handleMetadata = (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        const audio = e.currentTarget;
-        if (currentTrack?.isStream) {
-            setDuration(Infinity);
-        } else if (audio.duration && isFinite(audio.duration)) {
-            setDuration(audio.duration);
-        }
-    };
-    
-    const updateProgress = (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        const audio = e.currentTarget;
-        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
-    
-        if (audio === activeAudio) {
-            if (currentTrack?.isSnippet) {
-                const { snippetStartTime = 0, snippetPlayDuration = 0 } = currentTrack;
-                if (audio.currentTime >= snippetStartTime + snippetPlayDuration) {
-                    handleNextTrack(true); // Snippets são pulos manuais/forçados
-                }
-            }
-            setCurrentTime(audio.currentTime);
-        }
-    };
-
-    const playlistFinishTime = useMemo(() => {
-        if (!isFinite(duration)) return null;
-        let totalRemainingSeconds = duration - currentTime;
-        for (let i = currentTrackIndex + 1; i < playlist.length; i++) {
-            if (isFinite(playlist[i].duration)) {
-                totalRemainingSeconds += playlist[i].duration;
-            }
-        }
-        return new Date(Date.now() + totalRemainingSeconds * 1000);
-    }, [currentTime, duration, currentTrackIndex, playlist]);
-    
-    // FIX: Define trackFinishTime for the current track.
-    const trackFinishTime = useMemo(() => {
-        if (!isPlaying || !isFinite(duration)) {
-            return null;
-        }
-        const remainingSeconds = duration - currentTime;
-        return new Date(Date.now() + remainingSeconds * 1000);
-    }, [isPlaying, currentTime, duration]);
-
     useEffect(() => {
         const audioA = audioRefA.current;
         const audioB = audioRefB.current;
         if (audioA) audioA.onended = handleTrackEnd;
         if (audioB) audioB.onended = handleTrackEnd;
     
-        // Cleanup para garantir que handlers antigos sejam removidos
         return () => {
             if (audioA) audioA.onended = null;
             if (audioB) audioB.onended = null;
@@ -1934,7 +1730,6 @@ export const App = () => {
             ? flattenFolder(node).filter(f => f.type === 'file') 
             : [node];
             
-        // --- SOLUÇÃO: Usar um Map para contar as instâncias de cada caminho na playlist atual ---
         const pathCounter = new Map<string, number>();
         playlist.forEach(item => {
             pathCounter.set(item.path, (pathCounter.get(item.path) || 0) + 1);
@@ -1943,7 +1738,6 @@ export const App = () => {
         const newItemsPromises = filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
             if (!fileNode.file) return null;
             
-            // --- SOLUÇÃO: Lógica de criação de ID determinístico ---
             const count = (pathCounter.get(fileNode.path) || 0) + 1;
             pathCounter.set(fileNode.path, count);
             const deterministicId = `pl_item_${fileNode.path}_${count}`;
@@ -2096,9 +1890,8 @@ export const App = () => {
             vignetteFiles.map(async (vignetteFileNode): Promise<PlaylistItem | null> => {
                 if (!vignetteFileNode.file) return null;
                 const duration = await getAudioDuration(vignetteFileNode.file);
-                // --- SOLUÇÃO: ID determinístico para as vinhetas também ---
                 return {
-                    id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`, // Random é aceitável aqui, pois elas são inseridas em lote
+                    id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`, 
                     name: `[VINHETA] ${vignetteFileNode.name}`,
                     duration, formattedDuration: formatDuration(duration),
                     file: vignetteFileNode.file, path: vignetteFileNode.path, type: 'vignette' as const,
@@ -2137,7 +1930,6 @@ export const App = () => {
         setPlaylist([...untouchedPart, ...processedPlaylistPart]);
     };
     
-    // EFFECT TO BUILD LIBRARY TREE AND HYDRATE FILES FROM HANDLES
     useEffect(() => {
         if (categorizedHandles.size === 0) {
             setLibraryTree({});
@@ -2317,13 +2109,11 @@ export const App = () => {
             setCategorizedHandles(newCategorizedHandles);
         } catch (error) {
             console.error("Failed to update handles after removal:", error);
-            // Revert UI change on failure
             setCategorizedHandles(categorizedHandles);
         }
     };
 
     const handleRequestPermission = useCallback(async (node: FileNode) => {
-        // Encontra o handle raiz correspondente ao nó offline clicado.
         const rootFolderName = normPath(node.path).split('/')[0];
         let rootHandle: FileSystemDirectoryHandle | undefined;
         for (const [category, handles] of categorizedHandles.entries()) {
@@ -2340,10 +2130,8 @@ export const App = () => {
         }
 
         try {
-            // Solicita a permissão ao usuário
             const permission = await rootHandle.requestPermission({ mode: 'read' });
             if (permission === 'granted') {
-                // Se concedida, força a re-hidratação da biblioteca, que agora encontrará a permissão.
                 setCategorizedHandles(prev => new Map(prev));
             } else {
                 setConfirmation({ title: "Permissão Negada", message: "O acesso à pasta foi negado. A pasta continuará indisponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
@@ -2369,7 +2157,6 @@ export const App = () => {
             }
 
             if (isCurrentlyPlaying) {
-                // No actions
             } else if (isActuallyPlayed) {
                 actions.push({ id: 'delete_from_playlist', label: 'Remover da Playlist', icon: 'delete', type: 'destructive' });
             } else if (isMarkedAsPlayed) {
@@ -2577,14 +2364,12 @@ export const App = () => {
                     throw new Error("Playlist file is not a valid JSON array.");
                 }
 
-                // --- SOLUÇÃO: Usar o Map para garantir que os IDs sejam únicos para cada caminho ---
                 const pathCounter = new Map<string, number>();
                 
                 const newPlaylistItemsPromises = (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
                     const node = findNodeByPath(item.path, libraryTree);
                     const resolvedType = resolvePlaylistItemType(node);
                     
-                    // --- SOLUÇÃO: Lógica de criação de ID determinístico ---
                     const count = (pathCounter.get(item.path) || 0) + 1;
                     pathCounter.set(item.path, count);
                     const deterministicId = `pl_item_${item.path}_${count}`;
@@ -2853,7 +2638,6 @@ export const App = () => {
         if (context.state === 'suspended') await context.resume();
     
         try {
-            // NOVO: Carrega o código do LameJS antes de adicionar o módulo.
             const response = await fetch('/lame.min.js');
             if (!response.ok) {
                 throw new Error(`Falha ao carregar lame.min.js: ${response.statusText}`);
@@ -2866,7 +2650,7 @@ export const App = () => {
 
             const workletNode = new AudioWorkletNode(context, 'encoder-processor', {
                 processorOptions: {
-                    lamejsCode, // Injeta o código do LameJS
+                    lamejsCode,
                     bitrate: activeEncoder.bitrate,
                     sampleRate: context.sampleRate,
                 }
@@ -2882,8 +2666,6 @@ export const App = () => {
                 }
             };
             
-            // Conecta a fonte de áudio final (que pode ser estéreo) ao worklet.
-            // O worklet agora é responsável por mixar para mono.
             broadcastBus.connect(workletNode);
             
             console.log('[Broadcast] AudioWorklet conectado ao broadcast bus.');
@@ -2904,7 +2686,6 @@ export const App = () => {
         }
     }, [encoders, isBroadcasting, ensureAudioContext]);
 
-    // Efeito para lidar com o status vindo do processo principal
     useEffect(() => {
         if (!window.electron) {
             console.warn("[App.tsx] Electron API bridge ('window.electron') not found. Streaming will be unavailable.");
@@ -2923,7 +2704,6 @@ export const App = () => {
                 ));
             }
 
-            // Apenas desativa o broadcasting se o status for erro ou inativo
             if ((status === 'error' || status === 'inactive') && isBroadcasting) {
                 handleToggleBroadcast(false);
             }
@@ -3097,13 +2877,26 @@ export const App = () => {
         const checkCurrentProgram = () => {
             const now = new Date();
             const currentDay = now.getDay();
-            const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+            const nowMins = now.getHours() * 60 + now.getMinutes();
 
             const activeProgram = radioPrograms.find(program => {
-                const isToday = program.days.includes(currentDay);
-                if (!isToday) return false;
+                const startMins = parseInt(program.startTime.split(':')[0], 10) * 60 + parseInt(program.startTime.split(':')[1], 10);
+                const endMins = parseInt(program.endTime.split(':')[0], 10) * 60 + parseInt(program.endTime.split(':')[1], 10);
 
-                return program.startTime <= currentTime && program.endTime > currentTime;
+                if (startMins <= endMins) { // Same day program
+                    return program.days.includes(currentDay) && nowMins >= startMins && nowMins <= endMins;
+                } else { // Overnight program
+                    const yesterday = (currentDay - 1 + 7) % 7;
+                    // Check if it's the evening part (started today)
+                    if (program.days.includes(currentDay) && nowMins >= startMins) {
+                        return true;
+                    }
+                    // Check if it's the morning part (started yesterday)
+                    if (program.days.includes(yesterday) && nowMins < endMins) {
+                        return true;
+                    }
+                }
+                return false;
             });
 
             setCurrentProgramName(activeProgram ? `NO AR: ${activeProgram.name}` : null);
@@ -3114,6 +2907,152 @@ export const App = () => {
 
         return () => clearInterval(intervalId);
     }, [radioPrograms]);
+
+    const handleMetadata = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        const audio = e.currentTarget;
+        if (currentTrack?.isStream) {
+            setDuration(Infinity);
+        } else if (audio.duration && isFinite(audio.duration)) {
+            setDuration(audio.duration);
+        }
+    };
+    
+    const updateProgress = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        const audio = e.currentTarget;
+        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
+    
+        if (audio === activeAudio) {
+            if (currentTrack?.isSnippet) {
+                const { snippetStartTime = 0, snippetPlayDuration = 0 } = currentTrack;
+                if (audio.currentTime >= snippetStartTime + snippetPlayDuration) {
+                    handleNextTrack(true); 
+                }
+            }
+            setCurrentTime(audio.currentTime);
+        }
+    };
+
+    const handleShufflePlaylist = (mode: 'standard' | 'alternating' | 'preserve-vignettes') => {
+        setPlaylist(prev => {
+            const startIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
+            if (prev.length - startIndex < 2) return prev;
+
+            const untouchedPart = prev.slice(0, startIndex);
+            const toShufflePart = prev.slice(startIndex);
+
+            let shuffledPart: PlaylistItem[];
+
+            if (mode === 'standard') {
+                shuffledPart = [...toShufflePart];
+                for (let i = shuffledPart.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
+                }
+            } else if (mode === 'preserve-vignettes') {
+                const musicToShuffle: PlaylistItem[] = [];
+                const nonMusicItems: { index: number; item: PlaylistItem }[] = [];
+
+                toShufflePart.forEach((item, index) => {
+                    if (item.type === 'music' && !item.isSnippet) {
+                        musicToShuffle.push(item);
+                    } else {
+                        nonMusicItems.push({ index, item });
+                    }
+                });
+
+                for (let i = musicToShuffle.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [musicToShuffle[i], musicToShuffle[j]] = [musicToShuffle[j], musicToShuffle[i]];
+                }
+
+                const result: PlaylistItem[] = [];
+                let musicIdx = 0;
+                for (let i = 0; i < toShufflePart.length; i++) {
+                    const nonMusicItem = nonMusicItems.find(nm => nm.index === i);
+                    if (nonMusicItem) {
+                        result.push(nonMusicItem.item);
+                    } else {
+                        if (musicIdx < musicToShuffle.length) {
+                            result.push(musicToShuffle[musicIdx]);
+                            musicIdx++;
+                        }
+                    }
+                }
+                shuffledPart = result;
+            } else { // alternating
+                const groups = new Map<string, PlaylistItem[]>();
+                toShufflePart.forEach(track => {
+                    const key = track.sourceFolderPath || (track.path.includes('/') ? track.path.substring(0, track.path.lastIndexOf('/')) : track.path) || 'unknown';
+                    if (!groups.has(key)) {
+                        groups.set(key, []);
+                    }
+                    groups.get(key)!.push(track);
+                });
+
+                if (groups.size <= 1) {
+                    shuffledPart = [...toShufflePart];
+                    for (let i = shuffledPart.length - 1; i > 0; i--) {
+                        const j = Math.floor(Math.random() * (i + 1));
+                        [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
+                    }
+                } else {
+                    groups.forEach(group => {
+                        for (let i = group.length - 1; i > 0; i--) {
+                            const j = Math.floor(Math.random() * (i + 1));
+                            [group[i], group[j]] = [group[j], group[i]];
+                        }
+                    });
+
+                    shuffledPart = [];
+                    const groupArrays = Array.from(groups.values());
+                    let maxLength = 0;
+                    groupArrays.forEach(arr => {
+                        if (arr.length > maxLength) {
+                            maxLength = arr.length;
+                        }
+                    });
+
+                    for (let i = 0; i < maxLength; i++) {
+                        for (const group of groupArrays) {
+                            if (i < group.length) {
+                                shuffledPart.push(group[i]);
+                            }
+                        }
+                    }
+                }
+            }
+
+            const newPlaylist = [...untouchedPart, ...shuffledPart];
+
+            if (!isPlaying) {
+                setCurrentTrackIndex(0);
+                setAutoPlay(false);
+                setPlayedTracks(new Set());
+            }
+
+            return newPlaylist;
+        });
+    };
+
+    // FIX: Add calculation for playlistFinishTime and trackFinishTime
+    const playlistFinishTime = useMemo(() => {
+        if (!isFinite(duration)) return null;
+        let totalRemainingSeconds = duration - currentTime;
+        for (let i = currentTrackIndex + 1; i < playlist.length; i++) {
+            if (isFinite(playlist[i].duration)) {
+                totalRemainingSeconds += playlist[i].duration;
+            }
+        }
+        return new Date(Date.now() + totalRemainingSeconds * 1000);
+    }, [currentTime, duration, currentTrackIndex, playlist]);
+    
+    const trackFinishTime = useMemo(() => {
+        if (!isPlaying || !isFinite(duration)) {
+            return null;
+        }
+        const remainingSeconds = duration - currentTime;
+        return new Date(Date.now() + remainingSeconds * 1000);
+    }, [isPlaying, currentTime, duration]);
 
     return (
         <div className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
@@ -3158,6 +3097,7 @@ export const App = () => {
                 onOpenLibraryManager={() => setIsLibraryManagerOpen(true)}
                 upcomingEventInfo={upcomingEventInfo}
                 currentProgramName={currentProgramName}
+                isBroadcasting={isBroadcasting}
                 activeTheme={activeTheme}
                 onThemeChange={setActiveTheme}
                 isApiKeyMissing={isApiKeyMissing}
@@ -3202,7 +3142,6 @@ export const App = () => {
                         playlistFinishTime={playlistFinishTime}
                         onShuffle={handleShufflePlaylist}
                     />
-                    {/* FIX: Added all missing required props to MicControls component. */}
                     <MicControls
                          isMicActive={isMicActive}
                          onToggleMic={handleToggleMic}
@@ -3294,7 +3233,6 @@ export const App = () => {
                 onGeminiApiKeyUpdate={setGeminiApiKey}
                 exchangeRateApiKey={exchangeRateApiKey}
                 onExchangeRateApiKeyUpdate={setExchangeRateApiKey}
-// FIX: The prop was receiving the state setter instead of the state value.
                 rssFeedUrl={rssFeedUrl}
                 onRssFeedUrlUpdate={setRssFeedUrl}
                 setConfirmation={setConfirmation}

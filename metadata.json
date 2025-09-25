@@ -1,8 +1,9 @@
 {
-  "name": "Copy of Roadic Desktop -22-09-12-00- Retorno iconee vinheta e fade",
+  "name": "Roadic Desktop -24-09-19-00 - IMplementação ON Air Transmissao",
   "description": "Ajuste nos fades e retorno icone de vinheta",
   "requestFramePermissions": [
-    "geolocation"
+    "geolocation",
+    "microphone"
   ],
   "prompt": ""
 }

@@ -5,7 +5,7 @@ import { TimeInput } from './TimeInput';
 import { ConfirmationModal } from './ConfirmationModal';
 import { FileSelectorModal } from './FileSelectorModal';
 import { FolderSelectorModal } from './FolderSelectorModal';
-import { VIGNETTE_CATEGORIES } from '../../utils';
+import { FOLDER_CATEGORIES } from '../../utils';
 
 const weekDays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -100,14 +100,7 @@ const EventFormView = ({
     }, [currentEvent]);
 
     const audioSelectorLibraryTree = useMemo(() => {
-        const tree: LibraryTree = {};
-        const allowedCategories = [...VIGNETTE_CATEGORIES, 'Spots Comerciais', 'Músicas'];
-        allowedCategories.forEach(cat => {
-            if (libraryTree[cat]) {
-                tree[cat] = libraryTree[cat];
-            }
-        });
-        return tree;
+        return libraryTree;
     }, [libraryTree]);
 
     return (
@@ -239,7 +232,7 @@ const EventFormView = ({
                 <FileSelectorModal isOpen={isFileSelectorOpen} onClose={() => setIsFileSelectorOpen(false)} libraryTree={audioSelectorLibraryTree} onSelectFile={onFileSelect} />
             )}
             {isFolderSelectorOpen && (
-                <FolderSelectorModal isOpen={isFolderSelectorOpen} onClose={() => setIsFolderSelectorOpen(false)} libraryTree={libraryTree} onSelect={onFolderSelect} allowMultiple={false} title="Selecionar Pasta de Áudio" allowedCategories={['Músicas']} />
+                <FolderSelectorModal isOpen={isFolderSelectorOpen} onClose={() => setIsFolderSelectorOpen(false)} libraryTree={libraryTree} onSelect={onFolderSelect} allowMultiple={false} title="Selecionar Pasta de Áudio" allowedCategories={FOLDER_CATEGORIES} />
             )}
         </>
     );
