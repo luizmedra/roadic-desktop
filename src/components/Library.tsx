@@ -78,18 +78,40 @@ const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: 
     );
 };
 
+// NOVO: Componente para o estado de erro da biblioteca
+const LibraryErrorState = ({ error, onClear }: { error: Error, onClear: () => void }) => (
+    <div className="empty-placeholder" style={{ padding: '20px', backgroundColor: 'rgba(220, 38, 38, 0.1)', borderRadius: '8px', border: '1px solid var(--accent-red)' }}>
+        <Icon name="error" className="placeholder-icon" style={{ color: 'var(--accent-red)' }}/>
+        <p style={{ color: 'var(--text-primary)', fontSize: '15px' }}>Erro ao Carregar a Biblioteca</p>
+        <span style={{ maxWidth: '280px', margin: '8px 0 16px', lineHeight: '1.5' }}>
+            Os dados que guardam as suas pastas parecem estar corrompidos. Isto pode acontecer se a aplicação fechar inesperadamente.
+        </span>
+        <button className="btn-files" style={{backgroundColor: 'var(--accent-red)'}} onClick={onClear}>
+            <Icon name="cleaning_services"/> Limpar Registos e Recomeçar
+        </button>
+         <span style={{ fontSize: '11px', marginTop: '12px', opacity: '0.7' }}>
+            (As suas playlists, agendamentos e outras configurações não serão afetados)
+        </span>
+    </div>
+);
+
+
 export const Library = ({ 
     libraryTree, 
     onOpenCategorySelector,
     isLibraryConnected,
     onContextMenu,
     onRequestPermission,
+    libraryLoadError,
+    onClearLibraryHandles,
 }: { 
     libraryTree: LibraryTree, 
     onOpenCategorySelector: () => void,
     isLibraryConnected: boolean,
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     onRequestPermission: (node: FileNode) => void,
+    libraryLoadError: Error | null;
+    onClearLibraryHandles: () => void;
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -149,7 +171,7 @@ export const Library = ({
             <div>
                 <h2>Biblioteca</h2>
                 <div className="library-actions">
-                     <button className="btn-files" aria-label="Adicionar Pasta" onClick={onOpenCategorySelector}>
+                     <button className="btn-files" aria-label="Adicionar Pasta" onClick={onOpenCategorySelector} disabled={!!libraryLoadError}>
                         <Icon name="create_new_folder"/> Adicionar Pasta
                     </button>
                 </div>
@@ -161,7 +183,7 @@ export const Library = ({
                         className="search-input"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
-                        disabled={!isLibraryConnected}
+                        disabled={!isLibraryConnected || !!libraryLoadError}
                     />
                     {searchTerm && (
                         <button 
@@ -175,7 +197,9 @@ export const Library = ({
                 </div>
             </div>
             <div className="library-tree">
-                {isLibraryConnected && Object.keys(filteredLibraryTree).length > 0 ? (
+                {libraryLoadError ? (
+                    <LibraryErrorState error={libraryLoadError} onClear={onClearLibraryHandles} />
+                ) : isLibraryConnected && Object.keys(filteredLibraryTree).length > 0 ? (
                      <ul>
                         {Object.entries(filteredLibraryTree)
                             .sort(([catA], [catB]) => catA.localeCompare(catB))

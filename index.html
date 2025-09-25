@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <!-- LameJS para Electron - caminho absoluto -->
-    <script src="file://./public/lame.min.js"></script>
+    <!-- LameJS - Carregado da pasta public -->
+    <script src="/lame.min.js"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ROADIC Automation Radio</title>
@@ -25,7 +25,9 @@
     "electron": "https://aistudiocdn.com/electron@^38.0.0",
     "lamejs": "https://aistudiocdn.com/lamejs@^1.2.1",
     "ws": "https://aistudiocdn.com/ws@^8.18.3",
-    "net": "https://aistudiocdn.com/net@^1.0.2"
+    "net": "https://aistudiocdn.com/net@^1.0.2",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.20.0",
+    "fs/": "https://aistudiocdn.com/fs@^0.0.1-security/"
   }
 }
 </script>
@@ -39,7 +41,6 @@
     <script type="module" src="/index.tsx"></script>
     
     <!-- Sistema de Diagnóstico para Electron -->
-    <script src="file://./debug-transmission.js"></script>
     
     <!-- Verificação específica para Electron -->
     <script>

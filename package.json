@@ -46,12 +46,23 @@
     "productName": "ROADIC Automation",
     "files": [
       "dist/**/*",
+      "public/**/*",
+      "preload.js",
       "electron.js",
-      "package.json"
+      "encoder-processor.js",
+      "package.json",
+      "node_modules/**/*"
     ],
     "directories": {
       "buildResources": "build"
     },
+    "extraResources": [
+      {
+        "from": "public",
+        "to": "public",
+        "filter": ["**/*"]
+      }
+    ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico"

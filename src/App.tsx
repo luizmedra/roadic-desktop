@@ -141,6 +141,7 @@ export const App = () => {
     const [isLoading, setIsLoading] = useState(true);
     // NOVO: Flag para previnir salvamento de dados caso o carregamento inicial falhe.
     const [isLoadSuccessful, setIsLoadSuccessful] = useState(false);
+    const [libraryLoadError, setLibraryLoadError] = useState<Error | null>(null);
     const [activeTheme, setActiveTheme] = useState('dark-theme');
     const [layoutMode, setLayoutMode] = useState<LayoutMode>('default');
     const [libraryTree, setLibraryTree] = useState<LibraryTree>({});
@@ -315,6 +316,39 @@ export const App = () => {
     const audioWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
     
     const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ openWeatherApiKey });
+
+    // NOVO: Função para limpar os registos de pastas corrompidos
+    const handleClearLibraryHandles = useCallback(() => {
+        setConfirmation({
+            title: "Limpar Registos da Biblioteca",
+            message: "Tem certeza de que deseja limpar os registos de pastas da biblioteca?\n\nIsto não excluirá seus arquivos, apenas removerá as conexões no ROADIC. Você precisará adicioná-las novamente.",
+            onConfirm: async () => {
+                try {
+                    setConfirmation(null); // Fecha o modal de confirmação primeiro
+                    await db.clearStore('categorizedHandles');
+                    setCategorizedHandles(new Map()); // Reseta o estado na memória
+                    setLibraryTree({}); // Limpa a árvore da UI
+                    setLibraryLoadError(null);      // Limpa o estado de erro
+                    setConfirmation({ // Mostra um alerta de sucesso
+                        title: "Biblioteca Limpa",
+                        message: "Os registos foram limpos com sucesso. Agora você pode adicionar suas pastas novamente.",
+                        isAlert: true,
+                        onConfirm: () => setConfirmation(null)
+                    });
+                } catch (error) {
+                    console.error("Failed to clear library handles:", error);
+                    setConfirmation({
+                        title: "Erro",
+                        message: "Não foi possível limpar os registos da biblioteca. Tente recarregar a aplicação.",
+                        isAlert: true,
+                        onConfirm: () => setConfirmation(null)
+                    });
+                }
+            },
+            onCancel: () => setConfirmation(null),
+            confirmButtonClass: 'btn-confirm-delete',
+        });
+    }, []);
     
     const ensureAudioContext = useCallback(() => {
         if (audioContextRef.current) {
@@ -728,36 +762,44 @@ export const App = () => {
                     // Continua a execução para carregar pelo menos a biblioteca
                 }
 
-                // Tarefa 2: Carregar os handles da biblioteca (ponto comum de falha)
+                // Tarefa 2: Carregar os handles da biblioteca (com novo error handling)
                 try {
-                    const loadedHandleKeys = await db.getAllKeys('categorizedHandles');
-                    const loadedHandlesData = await db.getAllVals<FileSystemDirectoryHandle | FileSystemDirectoryHandle[]>('categorizedHandles');
-                    if (loadedHandlesData && loadedHandlesData.length > 0) {
-                        const storedHandles = new Map<string, FileSystemDirectoryHandle[]>();
-                        for (let i = 0; i < loadedHandlesData.length; i++) {
-                            const key = loadedHandleKeys![i];
-                            if (typeof key === 'string') {
-                                const handlesOrHandle = loadedHandlesData[i];
-                                const handlesArray = Array.isArray(handlesOrHandle) ? handlesOrHandle : [handlesOrHandle];
-                                storedHandles.set(key, handlesArray);
-                            }
-                        }
-                        setCategorizedHandles(storedHandles);
+                    const loadedHandles = await db.loadCategorizedHandles();
+                    if (loadedHandles) {
+                         setCategorizedHandles(loadedHandles);
                     }
                 } catch (error) {
                     console.error("Critical error loading library handles from DB. Library will be unavailable.", error);
+                    setLibraryLoadError(error as Error); // Ativa a UI de erro
                     setCategorizedHandles(new Map()); // Garante que a biblioteca fique vazia
                 }
 
                 setIsLoadSuccessful(true); // Marca que o carregamento foi bem-sucedido
             } catch (dbError) {
-                console.error("FATAL: Failed to initialize database. Application cannot save data.", dbError);
-                setIsLoadSuccessful(false); // Garante que NADA será salvo
+                console.error("Critical DB Init Error:", dbError);
                 setConfirmation({
-                    title: "Erro Crítico de Banco de Dados",
-                    message: "Não foi possível iniciar o banco de dados. Suas alterações não serão salvas. Tente reiniciar a aplicação.",
-                    isAlert: true,
-                    onConfirm: () => setConfirmation(null)
+                    isAlert: false,
+                    title: "Erro Crítico no Banco de Dados",
+                    message: "Não foi possível iniciar o banco de dados. Isso pode ser causado por dados corrompidos.\n\nPara corrigir, a aplicação pode apagar TODOS os dados locais (playlists, agendamentos, configurações) e recomeçar. Seus arquivos de áudio não serão afetados.\n\nDeseja apagar os dados e reiniciar a aplicação?",
+                    confirmText: "Sim, apagar e reiniciar",
+                    cancelText: "Fechar Aplicação",
+                    onConfirm: async () => {
+                        try {
+                            await db.repairDB();
+                            window.location.reload();
+                        } catch (repairError) {
+                            const repairErrorMessage = repairError instanceof Error ? repairError.message : String(repairError);
+                            setConfirmation({
+                                isAlert: true,
+                                title: "Falha na Reparação",
+                                message: `Não foi possível apagar o banco de dados. Por favor, feche a aplicação e tente apagar os dados manualmente através das ferramentas de desenvolvedor (F12 > Application > IndexedDB). Erro: ${repairErrorMessage}`,
+                                onConfirm: () => { window.close(); }
+                            });
+                        }
+                    },
+                    onCancel: () => {
+                        window.close();
+                    }
                 });
             } finally {
                 setIsLoading(false);
@@ -1331,24 +1373,33 @@ export const App = () => {
                 }
                 
                 const isTransient = schedulerEvent.action === 'bloco_comercial';
+                
+                // --- SOLUÇÃO: Usar o Map para garantir que os IDs sejam únicos para cada caminho ---
+                const pathCounter = new Map<string, number>();
 
                 const resolvedItems = await Promise.all(
                     (parsedContent as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (pItem) => {
                         const node = findNodeByPath(pItem.path, libraryTree);
                         const itemType = resolvePlaylistItemType(node);
+                        
+                        // --- SOLUÇÃO: Lógica de criação de ID determinístico ---
+                        const count = (pathCounter.get(pItem.path) || 0) + 1;
+                        pathCounter.set(pItem.path, count);
+                        const deterministicId = `pl_item_${pItem.path}_${count}`;
+
 
                         if (node && node.file) {
                             const duration = await getAudioDuration(node.file);
                             const metadata = extractMetadataFromPath(node.path, node.name);
                             return {
-                                id: `evt_pl_${node.path}_${Date.now()}_${Math.random()}`, name: pItem.name,
+                                id: deterministicId, name: pItem.name,
                                 path: node.path, file: node.file, duration, formattedDuration: formatDuration(duration),
                                 type: itemType, isOffline: node.isOffline, transient: isTransient,
                                 artist: metadata.artist, album: metadata.album,
                             };
                         }
                         return { 
-                            ...pItem, id: `evt_pl_offline_${pItem.path}`, isOffline: true, 
+                            ...pItem, id: deterministicId, isOffline: true, 
                             duration: 0, formattedDuration: '00:00', type: itemType, transient: isTransient,
                         };
                     })
@@ -1683,13 +1734,16 @@ export const App = () => {
     
     const handleSelectTrack = (index: number) => {
         ensureAudioContext();
-        if (playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
+        if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
     
         const newPlayedTracks = new Set<string>();
         for (let i = 0; i < index; i++) {
             newPlayedTracks.add(playlist[i].id);
         }
         setPlayedTracks(newPlayedTracks);
+    
+        // Se a faixa já estiver tocando, não faz nada
+        if (currentTrackIndex === index) return;
     
         setCurrentTrackIndex(index);
         setAutoPlay(true);
@@ -1879,9 +1933,21 @@ export const App = () => {
         const filesToAdd: FileNode[] = node.type === 'folder' 
             ? flattenFolder(node).filter(f => f.type === 'file') 
             : [node];
+            
+        // --- SOLUÇÃO: Usar um Map para contar as instâncias de cada caminho na playlist atual ---
+        const pathCounter = new Map<string, number>();
+        playlist.forEach(item => {
+            pathCounter.set(item.path, (pathCounter.get(item.path) || 0) + 1);
+        });
     
         const newItemsPromises = filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
             if (!fileNode.file) return null;
+            
+            // --- SOLUÇÃO: Lógica de criação de ID determinístico ---
+            const count = (pathCounter.get(fileNode.path) || 0) + 1;
+            pathCounter.set(fileNode.path, count);
+            const deterministicId = `pl_item_${fileNode.path}_${count}`;
+            
             const duration = await getAudioDuration(fileNode.file);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
             const itemType = resolvePlaylistItemType(fileNode);
@@ -1889,7 +1955,7 @@ export const App = () => {
             const sourceFolderPath = fileNode.path.includes('/') ? fileNode.path.substring(0, fileNode.path.lastIndexOf('/')) : fileNode.path;
     
             return {
-                id: `${fileNode.path}-${Date.now()}-${Math.random()}`, name, duration,
+                id: deterministicId, name, duration,
                 formattedDuration: formatDuration(duration),
                 file: fileNode.file, path: fileNode.path, type: itemType,
                 artist: metadata.artist, album: metadata.album,
@@ -2030,8 +2096,9 @@ export const App = () => {
             vignetteFiles.map(async (vignetteFileNode): Promise<PlaylistItem | null> => {
                 if (!vignetteFileNode.file) return null;
                 const duration = await getAudioDuration(vignetteFileNode.file);
+                // --- SOLUÇÃO: ID determinístico para as vinhetas também ---
                 return {
-                    id: `${vignetteFileNode.path}-${Date.now()}-${Math.random()}`,
+                    id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`, // Random é aceitável aqui, pois elas são inseridas em lote
                     name: `[VINHETA] ${vignetteFileNode.name}`,
                     duration, formattedDuration: formatDuration(duration),
                     file: vignetteFileNode.file, path: vignetteFileNode.path, type: 'vignette' as const,
@@ -2043,7 +2110,7 @@ export const App = () => {
         
         const getRandomVignette = () => {
             const randomVignette = vignetteItemsWithDuration[Math.floor(Math.random() * vignetteItemsWithDuration.length)];
-            return { ...randomVignette, id: `${randomVignette.path}-${Date.now()}-${Math.random()}` };
+            return { ...randomVignette, id: `vignette_item_${randomVignette.path}_${Math.random()}` };
         };
     
         const processedPlaylistPart: PlaylistItem[] = [];
@@ -2173,14 +2240,24 @@ export const App = () => {
             setFolderSubcategoryMap(prev => ({ ...prev, [handle.name]: subcategory }));
         }
     
-        setCategorizedHandles(prevMap => {
-            const newMap = new Map(prevMap);
-            const currentHandles = newMap.get(category) || [];
-            const newHandles = [...currentHandles, handle];
-            newMap.set(category, newHandles);
-            db.setVal('categorizedHandles', category, newHandles);
-            return newMap;
-        });
+        const newCategorizedHandles = new Map(categorizedHandles);
+        const currentHandles = newCategorizedHandles.get(category) || [];
+        const newHandles = [...currentHandles, handle];
+        newCategorizedHandles.set(category, newHandles);
+
+        try {
+            await db.saveCategorizedHandles(category, newHandles);
+            setCategorizedHandles(newCategorizedHandles);
+        } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            console.error("Failed to save new handles:", error);
+            setConfirmation({
+                title: "Erro ao Salvar",
+                message: `Não foi possível salvar a pasta na base de dados. O erro foi: ${errorMessage}`,
+                isAlert: true,
+                onConfirm: () => setConfirmation(null)
+            });
+        }
     };
 
     const promptForFolder = async (category: string, subcategory?: string) => {
@@ -2226,27 +2303,30 @@ export const App = () => {
     };
 
     const handleRemoveCategorizedFolder = async (category: string, handleToRemove: FileSystemDirectoryHandle) => {
-        setCategorizedHandles(prevMap => {
-            const newMap = new Map(prevMap);
-            const currentHandles = newMap.get(category) || [];
-            const newHandles = currentHandles.filter(h => h.name !== handleToRemove.name);
-    
-            if (newHandles.length > 0) {
-                newMap.set(category, newHandles);
-                db.setVal('categorizedHandles', category, newHandles);
-            } else {
-                newMap.delete(category);
-                db.deleteVal('categorizedHandles', category);
-            }
-            return newMap;
-        });
+        const newCategorizedHandles = new Map(categorizedHandles);
+        const currentHandles = newCategorizedHandles.get(category) || [];
+        const newHandles = currentHandles.filter(h => h.name !== handleToRemove.name);
+
+        newCategorizedHandles.set(category, newHandles);
+        if (newHandles.length === 0) {
+            newCategorizedHandles.delete(category);
+        }
+
+        try {
+            await db.saveCategorizedHandles(category, newHandles);
+            setCategorizedHandles(newCategorizedHandles);
+        } catch (error) {
+            console.error("Failed to update handles after removal:", error);
+            // Revert UI change on failure
+            setCategorizedHandles(categorizedHandles);
+        }
     };
 
     const handleRequestPermission = useCallback(async (node: FileNode) => {
         // Encontra o handle raiz correspondente ao nó offline clicado.
         const rootFolderName = normPath(node.path).split('/')[0];
         let rootHandle: FileSystemDirectoryHandle | undefined;
-        for (const handles of categorizedHandles.values()) {
+        for (const [category, handles] of categorizedHandles.entries()) {
             const found = handles.find(h => normPath(h.name) === rootFolderName);
             if (found) {
                 rootHandle = found;
@@ -2496,15 +2576,24 @@ export const App = () => {
                 if (!Array.isArray(loadedItems)) {
                     throw new Error("Playlist file is not a valid JSON array.");
                 }
+
+                // --- SOLUÇÃO: Usar o Map para garantir que os IDs sejam únicos para cada caminho ---
+                const pathCounter = new Map<string, number>();
                 
                 const newPlaylistItemsPromises = (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
                     const node = findNodeByPath(item.path, libraryTree);
                     const resolvedType = resolvePlaylistItemType(node);
+                    
+                    // --- SOLUÇÃO: Lógica de criação de ID determinístico ---
+                    const count = (pathCounter.get(item.path) || 0) + 1;
+                    pathCounter.set(item.path, count);
+                    const deterministicId = `pl_item_${item.path}_${count}`;
+
                     if (node && node.file) {
                          const duration = await getAudioDuration(node.file);
                          const metadata = extractMetadataFromPath(node.path, node.name);
                          return {
-                            id: `${node.path}-${Date.now()}-${Math.random()}`,
+                            id: deterministicId,
                             name: item.name || metadata.title,
                             duration,
                             formattedDuration: formatDuration(duration),
@@ -2517,7 +2606,7 @@ export const App = () => {
                          };
                     }
                     return {
-                        id: `${item.path}-${Date.now()}-${Math.random()}`,
+                        id: deterministicId,
                         name: item.name || item.path.split('/').pop() || 'Arquivo não encontrado',
                         duration: 0,
                         formattedDuration: '00:00',
@@ -3087,6 +3176,8 @@ export const App = () => {
                     isLibraryConnected={categorizedHandles.size > 0}
                     onContextMenu={handleContextMenu}
                     onRequestPermission={handleRequestPermission}
+                    libraryLoadError={libraryLoadError}
+                    onClearLibraryHandles={handleClearLibraryHandles}
                 />
                 
                 <div className="center-panel">
@@ -3333,7 +3424,7 @@ export const App = () => {
                 libraryTree={libraryTree}
             />
 
-            {isLoading && (
+            {isLoading && !confirmation && (
                 <div className="loading-overlay">
                     <div className="spinner"></div>
                     <p>Carregando ROADIC Automation...</p>

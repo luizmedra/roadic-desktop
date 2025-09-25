@@ -95,7 +95,10 @@ export const OptionsModal = ({
                                 placeholder="Cole sua chave de API do Google Gemini aqui"
                             />
                             <p className="form-hint">
-                                Necessário para a função "Assistente de Conteúdo".
+                                Necessário para a função "Assistente de Conteúdo".{' '}
+                                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">
+                                    Crie sua chave de API gratuita no Google AI Studio.
+                                </a>
                             </p>
                         </div>
                     </div>
