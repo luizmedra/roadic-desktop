@@ -465,7 +465,6 @@ button:disabled, input:disabled, select:disabled {
     display: block;
 }
 .dropdown-content {
-    display: none;
     position: absolute;
     top: 100%;
     left: 0;
@@ -477,6 +476,7 @@ button:disabled, input:disabled, select:disabled {
     padding: 4px;
 }
 .nav-item-dropdown .dropdown-content {
+    display: none;
     min-width: 160px; /* Specific width for nav dropdowns */
     width: max-content; /* Let nav dropdown fit its content */
 }

@@ -218,6 +218,8 @@ export const App = () => {
     // UI Interaction States
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     const [confirmation, setConfirmation] = useState<ConfirmationState | null>(null);
+    // *** SOLUÇÃO DEFINITIVA: O estado do menu aberto é movido para cá ***
+    const [openMenu, setOpenMenu] = useState<string | null>(null);
 
     // Ticker State
     const [tickerModules, setTickerModules] = useState<TickerModule[]>(DEFAULT_TICKER_MODULES);
@@ -255,6 +257,7 @@ export const App = () => {
     const currentTrack = playlist[currentTrackIndex] || null;
 
     // --- Refs ---
+    const appContainerRef = useRef<HTMLDivElement>(null);
     const playlistLoadInputRef = useRef<HTMLInputElement>(null);
     const cartAudioRefs = useRef<(HTMLAudioElement | null)[]>([]);
     const micStreamRef = useRef<MediaStream | null>(null);
@@ -266,6 +269,7 @@ export const App = () => {
     const playerPathRefA = useRef<string | null>(null);
     const playerPathRefB = useRef<string | null>(null);
     const activePlayerRef = useRef<'a' | 'b'>('a');
+    // FIX: Add isTransitioningRef to prevent race conditions during track changes.
     const isTransitioningRef = useRef(false);
     
     const silenceDetectionRef = useRef<{
@@ -313,6 +317,34 @@ export const App = () => {
     const audioWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
     
     const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ openWeatherApiKey });
+    
+    // *** CORREÇÃO: Lógica para fechar o menu ao clicar fora do componente ***
+    useEffect(() => {
+        const handleClickOutside = (event: MouseEvent) => {
+            const target = event.target as HTMLElement;
+            // Ignora cliques nos botões que abrem os menus, pois eles têm sua própria lógica de toggle.
+            if (target.closest('.btn-playlist-action')) {
+                return;
+            }
+            // Ignora cliques dentro do conteúdo do menu dropdown.
+            if (target.closest('.dropdown-content')) {
+                return;
+            }
+            // Se o clique for fora de ambos, fecha o menu.
+            setOpenMenu(null);
+        };
+
+        // Adiciona o listener apenas quando um menu está aberto.
+        if (openMenu) {
+            document.addEventListener('mousedown', handleClickOutside);
+        }
+
+        // Função de limpeza para remover o listener.
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside);
+        };
+    }, [openMenu]);
+
 
     // FIX: Moved ensureAudioContext declaration before its first use.
     const ensureAudioContext = useCallback(() => {
@@ -453,21 +485,24 @@ export const App = () => {
     }, []);
 
     const handleNextTrack = useCallback(async (isManualSkip = false) => {
-        if (isTransitioningRef.current && isManualSkip) {
-            console.log('[Transition] Pulo manual interrompendo fade automático.');
+        if (isTransitioningRef.current && !isManualSkip) {
+            console.log("[Transition] Bloqueando handleNextTrack pois uma transição já está em andamento.");
+            return;
+        }
+        
+        if (isManualSkip) {
+            console.log("[Transition] Pulo manual, limpando valores de ganho agendados.");
+            isTransitioningRef.current = false; // Reset lock on manual skip
             const context = audioContextRef.current;
             if (context) {
                 const now = context.currentTime;
                 monitorPlayerGainNodeRefA.current?.gain.cancelScheduledValues(now);
                 monitorPlayerGainNodeRefB.current?.gain.cancelScheduledValues(now);
                 const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-                if (monitorPlayerGainNodeRefA.current) monitorPlayerGainNodeRefA.current.gain.value = targetVolume;
-                if (monitorPlayerGainNodeRefB.current) monitorPlayerGainNodeRefB.current.gain.value = targetVolume;
+                if (monitorPlayerGainNodeRefA.current) monitorPlayerGainNodeRefA.current.gain.setValueAtTime(targetVolume, now);
+                if (monitorPlayerGainNodeRefB.current) monitorPlayerGainNodeRefB.current.gain.setValueAtTime(targetVolume, now);
             }
-        } else if (isTransitioningRef.current && !isManualSkip) {
-            return;
         }
-        isTransitioningRef.current = false;
     
         const finishedTrack = playlist[currentTrackIndex];
     
@@ -564,7 +599,10 @@ export const App = () => {
     }, [handleNextTrack]);
 
     const handleTrackEnd = useCallback(() => {
-        if (isTransitioningRef.current) return;
+        if (isTransitioningRef.current) {
+            console.log("[onended] Ignorando pois uma transição já está em andamento.");
+            return;
+        }
 
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!audio) return;
@@ -740,7 +778,10 @@ export const App = () => {
     }, []);
     
     const triggerSilenceFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
-        if (isTransitioningRef.current) return;
+        if (isTransitioningRef.current) {
+            console.log("[Silence Fade] Bloqueado, transição já em andamento.");
+            return;
+        }
         
         console.log(`[Silence Fade] 🎵→🎶 Iniciando fade automático: "${currentTrack?.name}" → "${nextTrack.name}"`);
         isTransitioningRef.current = true;
@@ -765,9 +806,13 @@ export const App = () => {
 
         if (nextTrack.file) {
             inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+            playerPathRefB.current = nextTrack.path;
         } else if (nextTrack.path) {
             const fileUrl = toFileURL(nextTrack.path);
-            if (fileUrl) inactiveAudio.src = fileUrl;
+            if (fileUrl) {
+                inactiveAudio.src = fileUrl;
+                playerPathRefB.current = nextTrack.path;
+            }
         }
 
         setTimeout(() => {
@@ -785,7 +830,9 @@ export const App = () => {
             
             silenceDetectionRef.current.isMonitoring = false;
             silenceDetectionRef.current.silenceStartTime = null;
-            isTransitioningRef.current = false;
+            
+            // Unlock after transition is fully complete
+            setTimeout(() => { isTransitioningRef.current = false; }, 100);
             
         }, emergencyFadeDuration * 1000);
 
@@ -1641,7 +1688,10 @@ export const App = () => {
                     return;
                 }
     
+                const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
                 inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+                inactivePlayerPathRef.current = nextTrack.path;
+                
                 inactiveAudio.currentTime = 0;
                 inactiveAudio.play().catch(console.error);
                 
@@ -1829,6 +1879,7 @@ export const App = () => {
         }
     }, [playlist, libraryTree, resolvePlaylistItemType]);
     
+    // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleClearPlaylist = () => {
         setConfirmation({
             title: "Limpar Playlist",
@@ -1836,28 +1887,33 @@ export const App = () => {
             onConfirm: () => {
                 handleStop();
                 setPlaylist([]);
-                db.setVal('playlist', 'currentPlaylist', []);
                 setConfirmation(null);
             },
+            onCancel: () => setConfirmation(null),
             confirmButtonClass: 'btn-confirm-delete'
         });
     };
 
+    // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleClearPlayedTracks = useCallback(() => {
-        const currentPlayingTrack = playlist[currentTrackIndex];
-        const newPlaylist = playlist.filter(item => 
-            (currentPlayingTrack && item.id === currentPlayingTrack.id) || 
-            (!playedTracks.has(item.id) && !item.isDuplicate)
-        );
+        setPlaylist(prevPlaylist => {
+            const currentPlayingTrack = prevPlaylist[currentTrackIndex];
+            const newPlaylist = prevPlaylist.filter(item => 
+                (currentPlayingTrack && item.id === currentPlayingTrack.id) || 
+                (!playedTracks.has(item.id) && !item.isDuplicate)
+            );
+    
+            const newCurrentTrackIndex = currentPlayingTrack 
+                ? newPlaylist.findIndex(item => item.id === currentPlayingTrack.id) 
+                : -1;
+    
+            // Atualiza o estado do índice da faixa separadamente se necessário
+            setCurrentTrackIndex(newCurrentTrackIndex);
+    
+            return newPlaylist;
+        });
+    }, [currentTrackIndex, playedTracks]);
 
-        const newCurrentTrackIndex = currentPlayingTrack 
-            ? newPlaylist.findIndex(item => item.id === currentPlayingTrack.id) 
-            : -1;
-
-        setPlaylist(newPlaylist);
-        db.setVal('playlist', 'currentPlaylist', stripFileObjects(newPlaylist));
-        setCurrentTrackIndex(newCurrentTrackIndex);
-    }, [playlist, currentTrackIndex, playedTracks]);
 
     const handleReorderPlaylist = (dragIndex: number, hoverIndex: number) => {
         setPlaylist(prev => {
@@ -2932,104 +2988,64 @@ export const App = () => {
         }
     };
 
+    // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleShufflePlaylist = (mode: 'standard' | 'alternating' | 'preserve-vignettes') => {
-        setPlaylist(prev => {
+        setPlaylist(currentPlaylist => {
             const startIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
-            if (prev.length - startIndex < 2) return prev;
-
-            const untouchedPart = prev.slice(0, startIndex);
-            const toShufflePart = prev.slice(startIndex);
-
+            if (currentPlaylist.length - startIndex < 2) return currentPlaylist;
+    
+            const untouchedPart = currentPlaylist.slice(0, startIndex);
+            const toShufflePart = currentPlaylist.slice(startIndex);
             let shuffledPart: PlaylistItem[];
-
+    
             if (mode === 'standard') {
-                shuffledPart = [...toShufflePart];
-                for (let i = shuffledPart.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
-                }
+                shuffledPart = [...toShufflePart].sort(() => Math.random() - 0.5);
             } else if (mode === 'preserve-vignettes') {
-                const musicToShuffle: PlaylistItem[] = [];
-                const nonMusicItems: { index: number; item: PlaylistItem }[] = [];
-
-                toShufflePart.forEach((item, index) => {
-                    if (item.type === 'music' && !item.isSnippet) {
-                        musicToShuffle.push(item);
-                    } else {
-                        nonMusicItems.push({ index, item });
-                    }
-                });
-
-                for (let i = musicToShuffle.length - 1; i > 0; i--) {
-                    const j = Math.floor(Math.random() * (i + 1));
-                    [musicToShuffle[i], musicToShuffle[j]] = [musicToShuffle[j], musicToShuffle[i]];
-                }
-
-                const result: PlaylistItem[] = [];
+                const musicToShuffle = toShufflePart.filter(item => item.type === 'music' && !item.isSnippet);
+                const nonMusicItems = toShufflePart.map((item, index) => 
+                    (item.type !== 'music' || item.isSnippet) ? { index, item } : null
+                ).filter(Boolean) as { index: number; item: PlaylistItem }[];
+    
+                musicToShuffle.sort(() => Math.random() - 0.5);
+    
+                shuffledPart = [];
                 let musicIdx = 0;
                 for (let i = 0; i < toShufflePart.length; i++) {
                     const nonMusicItem = nonMusicItems.find(nm => nm.index === i);
                     if (nonMusicItem) {
-                        result.push(nonMusicItem.item);
-                    } else {
-                        if (musicIdx < musicToShuffle.length) {
-                            result.push(musicToShuffle[musicIdx]);
-                            musicIdx++;
-                        }
+                        shuffledPart.push(nonMusicItem.item);
+                    } else if (musicIdx < musicToShuffle.length) {
+                        shuffledPart.push(musicToShuffle[musicIdx++]);
                     }
                 }
-                shuffledPart = result;
             } else { // alternating
                 const groups = new Map<string, PlaylistItem[]>();
                 toShufflePart.forEach(track => {
-                    const key = track.sourceFolderPath || (track.path.includes('/') ? track.path.substring(0, track.path.lastIndexOf('/')) : track.path) || 'unknown';
-                    if (!groups.has(key)) {
-                        groups.set(key, []);
-                    }
+                    const key = track.sourceFolderPath || 'unknown';
+                    if (!groups.has(key)) groups.set(key, []);
                     groups.get(key)!.push(track);
                 });
-
-                if (groups.size <= 1) {
-                    shuffledPart = [...toShufflePart];
-                    for (let i = shuffledPart.length - 1; i > 0; i--) {
-                        const j = Math.floor(Math.random() * (i + 1));
-                        [shuffledPart[i], shuffledPart[j]] = [shuffledPart[j], shuffledPart[i]];
-                    }
-                } else {
-                    groups.forEach(group => {
-                        for (let i = group.length - 1; i > 0; i--) {
-                            const j = Math.floor(Math.random() * (i + 1));
-                            [group[i], group[j]] = [group[j], group[i]];
-                        }
-                    });
-
-                    shuffledPart = [];
-                    const groupArrays = Array.from(groups.values());
-                    let maxLength = 0;
-                    groupArrays.forEach(arr => {
-                        if (arr.length > maxLength) {
-                            maxLength = arr.length;
-                        }
-                    });
-
-                    for (let i = 0; i < maxLength; i++) {
-                        for (const group of groupArrays) {
-                            if (i < group.length) {
-                                shuffledPart.push(group[i]);
-                            }
-                        }
+                
+                groups.forEach(group => group.sort(() => Math.random() - 0.5));
+    
+                shuffledPart = [];
+                const groupArrays = Array.from(groups.values());
+                let maxLength = Math.max(...groupArrays.map(arr => arr.length));
+                for (let i = 0; i < maxLength; i++) {
+                    for (const group of groupArrays) {
+                        if (i < group.length) shuffledPart.push(group[i]);
                     }
                 }
             }
-
+    
             const newPlaylist = [...untouchedPart, ...shuffledPart];
-
+    
             if (!isPlaying) {
-                setCurrentTrackIndex(0);
+                setCurrentTrackIndex(startIndex > 0 ? currentTrackIndex : 0);
                 setAutoPlay(false);
-                setPlayedTracks(new Set());
+                setPlayedTracks(new Set(untouchedPart.map(item => item.id)));
             }
-
+            
             return newPlaylist;
         });
     };
@@ -3055,7 +3071,7 @@ export const App = () => {
     }, [isPlaying, currentTime, duration]);
 
     return (
-        <div className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
+        <div ref={appContainerRef} className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
             <audio ref={audioRefA} onTimeUpdate={updateProgress} onLoadedMetadata={handleMetadata} onError={handlePlayerError}></audio>
             <audio ref={audioRefB} onTimeUpdate={updateProgress} onLoadedMetadata={handleMetadata} onError={handlePlayerError}></audio>
             <audio ref={vozBrasilAudioRef} crossOrigin="anonymous"></audio>
@@ -3141,6 +3157,8 @@ export const App = () => {
                         onContextMenu={handleContextMenu}
                         playlistFinishTime={playlistFinishTime}
                         onShuffle={handleShufflePlaylist}
+                        openMenu={openMenu}
+                        setOpenMenu={setOpenMenu}
                     />
                     <MicControls
                          isMicActive={isMicActive}
