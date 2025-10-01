@@ -100,7 +100,9 @@ export const loadCategorizedHandles = async (): Promise<Map<string, FileSystemDi
         let cursor = await store.openCursor();
         const handlesMap = new Map<string, FileSystemDirectoryHandle[]>();
         while (cursor) {
-            handlesMap.set(cursor.key as string, cursor.value);
+            // FIX: Explicitly cast cursor.key and cursor.value to ensure correct type inference for the Map.
+            // This prevents cascading 'unknown' type errors in other parts of the application.
+            handlesMap.set(cursor.key as string, cursor.value as FileSystemDirectoryHandle[]);
             cursor = await cursor.continue();
         }
         await tx.done;

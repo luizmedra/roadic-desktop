@@ -2,12 +2,15 @@ import React, { useState, useMemo } from 'react';
 import { FileNode, LibraryTree, MusicSubcategories } from '../types';
 import { Icon } from './Icon';
 
-const FileSystemNode = ({ node, onContextMenu, category, onRequestPermission }: { 
-    node: FileNode, 
-    onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
-    category: string,
+// FIX: Changed the component definition to React.FC to correctly handle the 'key' prop in lists.
+interface FileSystemNodeProps {
+    node: FileNode;
+    onContextMenu: (e: React.MouseEvent, node: FileNode) => void;
+    category: string;
     onRequestPermission: (node: FileNode) => void;
-}) => {
+}
+
+const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, category, onRequestPermission }) => {
     const [isOpen, setIsOpen] = useState(false);
     const itemClass = `library-item ${node.isOffline ? 'offline-item' : ''}`;
 

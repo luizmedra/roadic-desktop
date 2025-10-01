@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from 'react';
+// FIX: Import React to bring React.Dispatch and other types into scope.
+import React, { useState, useEffect, useCallback } from 'react';
 import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent, MusicSubcategories, FileNode, BlocoComercialInteligenteEvent } from './types';
 import { findNodeByPath, flattenFolder, getAudioDuration, formatDuration, normPath, VIGNETTE_CATEGORIES } from './utils';
 
@@ -405,9 +406,9 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
         }
 
         const options = {
-            enableHighAccuracy: false,
-            timeout: 8000,
-            maximumAge: 60000,
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 0,
         };
 
         navigator.geolocation.getCurrentPosition(

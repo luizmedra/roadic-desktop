@@ -186,6 +186,25 @@ export const ReportsModal = ({
                     return { genre, totalPlays, artists };
                 }).sort((a, b) => b.totalPlays - a.totalPlays);
                 setReportData(processedData);
+            } else if (reportType === 'ecad') {
+                const ecadData = fetchedLogs
+                    .filter(isValidMusic)
+                    .map(log => {
+                        let title = log.name;
+                        let performer = log.artist || 'Não identificado';
+            
+                        if (log.artist && log.name.toLowerCase().startsWith(log.artist.toLowerCase() + ' - ')) {
+                            title = log.name.substring(log.artist.length + 3).trim();
+                        }
+                        
+                        return {
+                            ...log,
+                            title,
+                            performer
+                        };
+                    })
+                    .sort((a, b) => a.timestamp - b.timestamp);
+                setReportData(ecadData);
             } else {
                 setReportData(fetchedLogs.sort((a, b) => b.timestamp - a.timestamp));
             }
@@ -269,7 +288,18 @@ export const ReportsModal = ({
                 ])
             );
             filename = `rotacao_genero_artista_${startDate}_${endDate}.csv`;
+        } else if (reportType === 'ecad') {
+            headers = ['Data', 'Hora', 'Título da Obra', 'Intérprete', 'Duração'];
+            rows = (reportData as (PlaybackLogEntry & { title: string; performer: string })[]).map(item => [
+                new Date(item.timestamp).toLocaleDateString('pt-BR'),
+                new Date(item.timestamp).toLocaleTimeString('pt-BR'),
+                escapeCsv(item.title),
+                escapeCsv(item.performer),
+                formatDuration(item.duration)
+            ]);
+            filename = `relatorio_ecad_${startDate}_${endDate}.csv`;
         }
+
 
         if (headers.length === 0) return;
         const csvContent = "data:text/csv;charset=utf-8," 
@@ -297,6 +327,15 @@ export const ReportsModal = ({
         if (reportData.length === 0) {
             return <div className="empty-placeholder"><Icon name="search_off"/>Nenhum registro encontrado.</div>;
         }
+
+        const ecadDisclaimer = (
+            <div style={{ padding: '8px 12px', margin: '0 0 12px 0', backgroundColor: 'var(--bg-primary)', borderRadius: '6px', border: '1px solid var(--border-color)'}}>
+                <p style={{ margin: 0, fontSize: '12px', lineHeight: '1.5' }}>
+                    <Icon name="info" style={{ verticalAlign: 'middle', marginRight: '8px', color: 'var(--accent-blue)' }}/>
+                    <strong>Nota:</strong> Este é um relatório auxiliar para o ECAD. Os campos "Compositor" e "ISRC" não são capturados pelo sistema e devem ser preenchidos manualmente. Verifique todas as informações antes de enviar sua declaração oficial.
+                </p>
+            </div>
+        );
 
         switch (reportType) {
             case 'proofOfPerformance':
@@ -375,6 +414,26 @@ export const ReportsModal = ({
                         </tbody>
                     </table>
                 );
+            case 'ecad':
+                return (
+                    <>
+                        {ecadDisclaimer}
+                        <table className="reports-table">
+                            <thead><tr><th>Data</th><th>Hora</th><th>Título da Obra</th><th>Intérprete</th><th>Duração</th></tr></thead>
+                            <tbody>
+                                {(reportData as (PlaybackLogEntry & { title: string; performer: string })[]).map((item) => (
+                                    <tr key={item.id}>
+                                        <td>{new Date(item.timestamp).toLocaleDateString('pt-BR')}</td>
+                                        <td>{new Date(item.timestamp).toLocaleTimeString('pt-BR')}</td>
+                                        <td className="log-name-cell">{item.title}</td>
+                                        <td>{item.performer}</td>
+                                        <td>{formatDuration(item.duration)}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </>
+                );
             case 'fullLog':
                 return (
                     <table className="reports-table">
@@ -406,6 +465,7 @@ export const ReportsModal = ({
                         reportType === 'topTracks' ? 'Relatório de Músicas Mais Tocadas' :
                         reportType === 'topCommercials' ? 'Relatório de Spots Mais Tocados' :
                         reportType === 'genreArtistRotation' ? 'Relatório de Rotação de Gêneros e Artistas' :
+                        reportType === 'ecad' ? 'Relatório para ECAD' :
                         'Log de Reprodução Completo'
                     }</h2>
                     {reportType === 'proofOfPerformance' && selectedSpotPath && (
@@ -443,6 +503,7 @@ export const ReportsModal = ({
                                 <option value="topTracks">Músicas Mais Tocadas</option>
                                 <option value="topArtists">Artistas Mais Tocados</option>
                                 <option value="genreArtistRotation">Rotação de Gêneros/Artistas</option>
+                                <option value="ecad">Relatório para ECAD</option>
                                 <option value="topCommercials">Spots Mais Tocados</option>
                                 <option value="proofOfPerformance">Comprovação (Spots)</option>
                                 <option value="fullLog">Log de Reprodução Completo</option>

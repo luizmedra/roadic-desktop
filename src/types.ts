@@ -320,4 +320,4 @@ export interface CoPilotModalConfig {
 }
 
 // --- REPORTING ---
-export type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance' | 'genreArtistRotation';
+export type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance' | 'genreArtistRotation' | 'ecad';

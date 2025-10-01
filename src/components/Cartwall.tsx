@@ -3,12 +3,15 @@ import { CartPadType } from '../types';
 import { Icon } from './Icon';
 import { formatDuration } from '../utils';
 
-const CartwallPad = ({ pad, onClick, onDrop, onContextMenu }: {
-    pad: CartPadType,
+// FIX: Changed the component definition to React.FC to correctly handle the 'key' prop in lists.
+interface CartwallPadProps {
+    pad: CartPadType;
     onClick: (padNum: number) => void;
     onDrop: (padNum: number, path: string, category: string) => void;
     onContextMenu: (e: React.MouseEvent, pad: CartPadType) => void;
-}) => {
+}
+
+const CartwallPad: React.FC<CartwallPadProps> = ({ pad, onClick, onDrop, onContextMenu }) => {
     const [dragOver, setDragOver] = useState(false);
     const padRef = useRef<HTMLButtonElement>(null);
     const progress = pad.totalDuration > 0 ? (pad.currentTime / pad.totalDuration) * 100 : 0;

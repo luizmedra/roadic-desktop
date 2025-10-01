@@ -1,3 +1,6 @@
+// FIX: Import HTMLAttributes to make it available for module augmentation.
+import type { HTMLAttributes } from 'react';
+
 // Augment React's HTMLAttributes to include non-standard directory attributes
 declare module 'react' {
   interface InputHTMLAttributes<T> extends HTMLAttributes<T> {

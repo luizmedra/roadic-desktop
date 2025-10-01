@@ -2,7 +2,13 @@ import React, { useState } from 'react';
 import { FileNode, LibraryTree, MusicSubcategories } from '../../types';
 import { Icon } from '../Icon';
 
-const FileSelectorNode = ({ node, onSelectFile }: { node: FileNode; onSelectFile: (node: FileNode) => void; }) => {
+// FIX: Define props with an interface to prevent TypeScript from incorrectly flagging the 'key' prop in lists.
+interface FileSelectorNodeProps {
+    node: FileNode;
+    onSelectFile: (node: FileNode) => void;
+}
+
+const FileSelectorNode = ({ node, onSelectFile }: FileSelectorNodeProps) => {
     const [isOpen, setIsOpen] = useState(false);
 
     if (node.type === 'file') {

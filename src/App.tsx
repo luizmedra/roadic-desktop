@@ -2172,7 +2172,7 @@ export const App = () => {
     const handleRequestPermission = useCallback(async (node: FileNode) => {
         const rootFolderName = normPath(node.path).split('/')[0];
         let rootHandle: FileSystemDirectoryHandle | undefined;
-        for (const [category, handles] of categorizedHandles.entries()) {
+        for (const handles of categorizedHandles.values()) {
             const found = handles.find(h => normPath(h.name) === rootFolderName);
             if (found) {
                 rootHandle = found;
