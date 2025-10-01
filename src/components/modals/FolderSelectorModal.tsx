@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { FileNode, LibraryTree } from '../../types';
 import { Icon } from '../Icon';
 
-// FIX: Define props with an interface to prevent TypeScript from incorrectly flagging the 'key' prop in lists.
+// FIX: Changed the component definition to React.FC to correctly handle the 'key' prop in lists.
 interface FolderNodeProps {
     node: FileNode;
     onToggleSelect: (path: string) => void;
@@ -13,12 +13,12 @@ interface FolderNodeProps {
 }
 
 // Recursive component to render the folder tree
-const FolderNode = ({
+const FolderNode: React.FC<FolderNodeProps> = ({
     node,
     onToggleSelect,
     selectedPaths,
     allowMultiple,
-}: FolderNodeProps) => {
+}) => {
     const [isOpen, setIsOpen] = useState(true);
 
     if (node.type === 'file' || node.isOffline) {
@@ -98,7 +98,7 @@ export const FolderSelectorModal = ({
         if (isOpen) {
             setSelectedPaths(new Set(initialSelectedPaths));
         }
-    }, [isOpen, initialSelectedPaths]);
+    }, [isOpen]);
 
     const handleToggleSelect = (path: string) => {
         if (allowMultiple) {
