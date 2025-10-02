@@ -27,7 +27,7 @@ export default defineConfig({
       }
     },
     target: 'esnext',
-    minify: 'terser'
+    minify: 'esbuild'
   },
   server: {
     port: 5173,

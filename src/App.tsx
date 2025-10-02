@@ -1,4 +1,3 @@
-// FIX: Correct import statement for React hooks.
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
 import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent } from './types';
@@ -345,6 +344,17 @@ export const App = () => {
         };
     }, [openMenu]);
 
+    useEffect(() => {
+        // This effect handles sending metadata to the streaming server.
+        if (window.electron?.updateMetadata && isBroadcasting) {
+            const activeEncoder = encoders.find(e => e.enabled);
+            const stationName = activeEncoder?.stationName || "ROADIC Automation Radio";
+            
+            const metadataString = currentTrack ? `${currentTrack.artist || ''} - ${getTitleFromFileName(currentTrack.name)}`.replace(/^- /,'') : stationName;
+            
+            window.electron.updateMetadata(metadataString);
+        }
+    }, [currentTrack, isBroadcasting, encoders]);
 
     // FIX: Moved ensureAudioContext declaration before its first use.
     const ensureAudioContext = useCallback(() => {
@@ -356,7 +366,7 @@ export const App = () => {
         }
     
         console.log("Initializing AudioContext with DSP chain.");
-        const context = new (window.AudioContext || (window as any).webkitAudioContext)();
+        const context = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 44100 });
         audioContextRef.current = context;
 
         const dspChainIn = context.createGain();
@@ -1352,13 +1362,14 @@ export const App = () => {
         const schedulerEvent = placeholder.event;
         if (!schedulerEvent) {
             setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
-            return false;
+            return false; // Return false as no items were generated.
         }
-
+    
         setPlaylist(p => p.map((item, idx) => idx === placeholderIndex ? { ...item, isResolving: true } : item));
-
+    
         let newItems: PlaylistItem[] = [];
-
+    
+        // ... (all the logic for hora_certa, temperatura, etc.)
         if (schedulerEvent.action === 'hora_certa' || schedulerEvent.action === 'temperatura') {
             const createPlaylistItemFromFileNode = async (fileNode: FileNode, namePrefix: string): Promise<PlaylistItem | null> => {
                 if (!fileNode.file) return null;
@@ -1423,6 +1434,8 @@ export const App = () => {
             }
         } else if (schedulerEvent.action === 'voz_brasil') {
             handleStartVozDoBrasil();
+            // Voz do Brasil handles its own state, so we remove the placeholder and indicate success.
+            setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
             return true;
         } else if (schedulerEvent.action === 'carregar_playlist' || schedulerEvent.action === 'bloco_comercial') {
             try {
@@ -1522,35 +1535,35 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-             // FIX: The variable 'config' was not defined. It should be 'teaserConfig'.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         }
-        
+    
         setPlaylist(p => {
             const index = p.findIndex(item => item.id === placeholder.id);
             if (index > -1) {
                 const newPlaylist = [...p];
                 const loadBehavior = (schedulerEvent as CarregarPlaylistEvent)?.loadBehavior;
-
-                if (schedulerEvent.action === 'carregar_playlist' && loadBehavior === 'clear') return newItems;
+    
+                if (schedulerEvent.action === 'carregar_playlist' && loadBehavior === 'clear') {
+                    return newItems;
+                }
                 if (schedulerEvent.action === 'carregar_playlist' && loadBehavior === 'append') {
                     newPlaylist.splice(index, 1);
                     return [...newPlaylist, ...newItems];
                 }
-
-                if (newItems.length > 0) {
-                    newPlaylist.splice(index, 1, ...newItems);
-                } else {
+    
+                // CRITICAL FIX: Splice logic now correctly handles empty resolutions.
+                newPlaylist.splice(index, 1, ...newItems);
+                if(newItems.length === 0) {
                     console.warn(`[Scheduler] Could not resolve event "${schedulerEvent.name}". Removing placeholder.`);
-                    newPlaylist.splice(index, 1);
                 }
                 return newPlaylist;
             }
             return p;
         });
-
-        return true;
+    
+        return newItems.length > 0;
     }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil, resolvePlaylistItemType]);
     
     useLayoutEffect(() => {
@@ -1634,8 +1647,8 @@ export const App = () => {
                 setAutoPlay(false);
     
                 if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
-                    const resolutionStarted = await resolvePlaceholderAtIndex(currentTrackIndex);
-                    if (resolutionStarted) {
+                    const resolutionSuccessful = await resolvePlaceholderAtIndex(currentTrackIndex);
+                    if (resolutionSuccessful) {
                         const isClearAction = currentTrack.event?.action === 'carregar_playlist' && (currentTrack.event as CarregarPlaylistEvent).loadBehavior === 'clear';
                         if (isClearAction) {
                             setCurrentTrackIndex(0);
@@ -1644,6 +1657,7 @@ export const App = () => {
                             setAutoPlay(true);
                         }
                     } else {
+                        // If resolution fails (e.g., audio not found), cleanly skip to the next track.
                         handleNextTrack(true);
                     }
                 } else {
@@ -1894,6 +1908,41 @@ export const App = () => {
         });
     };
 
+    const handleClearVignettes = useCallback(() => {
+        const hasVignettes = playlist.some(item => item.type === 'vignette');
+        if (!hasVignettes) {
+            setConfirmation({
+                title: "Nenhuma Vinheta",
+                message: "A playlist não contém nenhuma vinheta para ser removida.",
+                isAlert: true,
+                onConfirm: () => setConfirmation(null),
+            });
+            return;
+        }
+    
+        setConfirmation({
+            title: "Limpar Vinhetas",
+            message: "Tem certeza que deseja remover todas as vinhetas da playlist?",
+            onConfirm: () => {
+                setPlaylist(prevPlaylist => {
+                    const currentPlayingTrack = prevPlaylist[currentTrackIndex];
+                    const newPlaylist = prevPlaylist.filter(item => item.type !== 'vignette');
+                    
+                    const newCurrentTrackIndex = currentPlayingTrack 
+                        ? newPlaylist.findIndex(item => item.id === currentPlayingTrack.id) 
+                        : -1;
+    
+                    setCurrentTrackIndex(newCurrentTrackIndex);
+                    
+                    return newPlaylist;
+                });
+                setConfirmation(null);
+            },
+            onCancel: () => setConfirmation(null),
+            confirmButtonClass: 'btn-confirm-delete'
+        });
+    }, [playlist, currentTrackIndex]);
+
     // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleClearPlayedTracks = useCallback(() => {
         setPlaylist(prevPlaylist => {
@@ -1937,7 +1986,15 @@ export const App = () => {
         const untouchedPart = playlist.slice(0, startIndex);
         const toProcessPart = playlist.slice(startIndex);
     
-        if (toProcessPart.filter(item => item.type === 'music' && !item.isSnippet).length === 0) return;
+        if (toProcessPart.filter(item => item.type === 'music' && !item.isSnippet).length === 0) {
+            setConfirmation({
+                title: "Nenhuma Música",
+                message: "Não é possível inserir vinhetas, pois não há músicas na playlist a partir deste ponto.",
+                isAlert: true,
+                onConfirm: () => setConfirmation(null)
+            });
+            return;
+        }
     
         const vignetteFiles = flattenFolder(vignetteFolder).filter(f => f.type === 'file' && f.file);
         if (vignetteFiles.length === 0) return;
@@ -1947,7 +2004,7 @@ export const App = () => {
                 if (!vignetteFileNode.file) return null;
                 const duration = await getAudioDuration(vignetteFileNode.file);
                 return {
-                    id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`, 
+                    id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`,
                     name: `[VINHETA] ${vignetteFileNode.name}`,
                     duration, formattedDuration: formatDuration(duration),
                     file: vignetteFileNode.file, path: vignetteFileNode.path, type: 'vignette' as const,
@@ -1956,7 +2013,7 @@ export const App = () => {
         ).then(items => items.filter((i): i is PlaylistItem => i !== null));
     
         if (vignetteItemsWithDuration.length === 0) return;
-        
+    
         const getRandomVignette = () => {
             const randomVignette = vignetteItemsWithDuration[Math.floor(Math.random() * vignetteItemsWithDuration.length)];
             return { ...randomVignette, id: `vignette_item_${randomVignette.path}_${Math.random()}` };
@@ -1964,23 +2021,34 @@ export const App = () => {
     
         const processedPlaylistPart: PlaylistItem[] = [];
         let musicCounter = 0;
-        let firstVignetteInserted = false;
-
-        for (const item of toProcessPart) {
-            if (item.type === 'music' && !item.isSnippet) {
-                if (!firstVignetteInserted) {
-                    processedPlaylistPart.push(getRandomVignette());
-                    firstVignetteInserted = true;
-                }
-                processedPlaylistPart.push(item);
-                musicCounter++;
-
-                if (musicCounter > 0 && musicCounter % frequency === 0) {
-                    processedPlaylistPart.push(getRandomVignette());
-                }
-            } else {
-                processedPlaylistPart.push(item);
+        const firstMusicIndex = toProcessPart.findIndex(item => item.type === 'music' && !item.isSnippet);
+    
+        if (firstMusicIndex !== -1) {
+            // Adiciona a primeira vinheta antes da primeira música encontrada na parte a ser processada
+            for (let i = 0; i < firstMusicIndex; i++) {
+                processedPlaylistPart.push(toProcessPart[i]);
             }
+            processedPlaylistPart.push(getRandomVignette());
+    
+            // Continua a partir da primeira música
+            for (let i = firstMusicIndex; i < toProcessPart.length; i++) {
+                const item = toProcessPart[i];
+                processedPlaylistPart.push(item);
+                if (item.type === 'music' && !item.isSnippet) {
+                    musicCounter++;
+                    // Adiciona vinhetas subsequentes de acordo com a frequência
+                    if (musicCounter > 0 && musicCounter % frequency === 0) {
+                        // Verifica se o próximo item não é o último para não adicionar vinheta no final
+                        const nextMusic = toProcessPart.slice(i + 1).find(p => p.type === 'music' && !p.isSnippet);
+                        if (nextMusic) {
+                            processedPlaylistPart.push(getRandomVignette());
+                        }
+                    }
+                }
+            }
+        } else {
+            // Se não houver músicas na parte a ser processada, não faz nada
+            processedPlaylistPart.push(...toProcessPart);
         }
     
         setPlaylist([...untouchedPart, ...processedPlaylistPart]);
@@ -2045,6 +2113,31 @@ export const App = () => {
                     if (categoryNodes.length > 0) {
                         categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
                         newTree[category] = categoryNodes;
+                    }
+                }
+            }
+
+            // Hydrate the tree with file objects
+            const hydrateTree = (nodes: FileNode[]): FileNode[] => {
+                return nodes.map(node => {
+                    if (node.type === 'file') {
+                        const file = allFilesMap.get(normPath(node.path));
+                        return { ...node, file: file || undefined, isOffline: !file };
+                    }
+                    if (node.children) {
+                        return { ...node, children: hydrateTree(node.children) };
+                    }
+                    return node;
+                });
+            };
+
+            for (const category in newTree) {
+                const content = newTree[category];
+                if (Array.isArray(content)) {
+                    newTree[category] = hydrateTree(content);
+                } else {
+                    for (const subcategory in content) {
+                        (newTree[category] as MusicSubcategories)[subcategory] = hydrateTree(content[subcategory]);
                     }
                 }
             }
@@ -2694,7 +2787,7 @@ export const App = () => {
         if (context.state === 'suspended') await context.resume();
     
         try {
-            const response = await fetch('/lame.min.js');
+            const response = await fetch('lame.min.js');
             if (!response.ok) {
                 throw new Error(`Falha ao carregar lame.min.js: ${response.statusText}`);
             }
@@ -3151,6 +3244,7 @@ export const App = () => {
                         onDrop={handleFileDrop}
                         onClear={handleClearPlaylist}
                         onClearPlayed={handleClearPlayedTracks}
+                        onClearVignettes={handleClearVignettes}
                         onSelectTrack={handleSelectTrack}
                         onOpenVignetteModal={() => setIsVignetteModalOpen(true)}
                         onReorder={handleReorderPlaylist}

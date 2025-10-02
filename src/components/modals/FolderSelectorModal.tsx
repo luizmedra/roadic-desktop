@@ -19,7 +19,7 @@ const FolderNode: React.FC<FolderNodeProps> = ({
     selectedPaths,
     allowMultiple,
 }) => {
-    const [isOpen, setIsOpen] = useState(true);
+    const [isOpen, setIsOpen] = useState(false);
 
     if (node.type === 'file' || node.isOffline) {
         return null; // This modal only selects folders and online folders
@@ -160,7 +160,7 @@ export const FolderSelectorModal = ({
                                 .sort(([catA], [catB]) => catA.localeCompare(catB))
                                 .map(([category, content]) => (
                                      <li key={category} className="library-category">
-                                         <details open>
+                                         <details>
                                             <summary className="category-summary">
                                                 <Icon name="topic" className="category-icon" />
                                                 <span>{category}</span>
@@ -180,7 +180,7 @@ export const FolderSelectorModal = ({
                                                         .sort(([subA], [subB]) => subA.localeCompare(subB))
                                                         .map(([subcategory, nodes]) => (
                                                             <li key={subcategory} className="file-selector-item folder-item">
-                                                                <details open>
+                                                                <details>
                                                                     <summary>
                                                                         <Icon name="folder_special" />
                                                                         <span>{subcategory}</span>

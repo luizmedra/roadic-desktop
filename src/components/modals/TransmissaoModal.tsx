@@ -38,18 +38,18 @@ export const TransmissaoModal = ({
         }
     }, [isBroadcasting, isToggling]);
 
-    // When the modal opens, if there's no selected encoder but there are encoders, select the first one.
     useEffect(() => {
-        if (isOpen && !selectedEncoderId && encoders.length > 0) {
-            setSelectedEncoderId(encoders[0].id);
+        if (isOpen) {
+            const enabledEncoder = encoders.find(e => e.enabled);
+            if (!selectedEncoderId && encoders.length > 0) {
+                setSelectedEncoderId(enabledEncoder ? enabledEncoder.id : encoders[0].id);
+            }
         }
     }, [isOpen, encoders, selectedEncoderId]);
 
-    // Função para toggle com proteção contra loops
     const handleToggleBroadcast = useCallback((checked: boolean) => {
-        if (isToggling) return; // Previne calls simultâneos
+        if (isToggling) return;
         
-        console.log(`[TransmissaoModal] Toggle solicitado: ${checked}`);
         setIsToggling(true);
         setLocalBroadcasting(checked);
         
@@ -57,23 +57,23 @@ export const TransmissaoModal = ({
             onToggleBroadcast(checked);
         } catch (error) {
             console.error('[TransmissaoModal] Erro no toggle:', error);
-            // Reverte estado local em caso de erro
             setLocalBroadcasting(!checked);
         }
         
-        // Libera o lock após um delay
-        setTimeout(() => {
-            setIsToggling(false);
-        }, 500);
+        setTimeout(() => setIsToggling(false), 500);
     }, [onToggleBroadcast, isToggling]);
 
     const handleSaveEncoder = (encoder: Encoder) => {
         setEncoders(prev => {
-            const existing = prev.find(e => e.id === encoder.id);
-            if (existing) {
-                return prev.map(e => e.id === encoder.id ? encoder : e);
+            const isNew = !prev.find(e => e.id === encoder.id);
+            let newEncoders = isNew ? [...prev, encoder] : prev.map(e => (e.id === encoder.id ? encoder : e));
+    
+            // Se o encoder salvo está habilitado, desabilita todos os outros
+            if (encoder.enabled) {
+                newEncoders = newEncoders.map(e => (e.id === encoder.id ? e : { ...e, enabled: false }));
             }
-            return [...prev, encoder];
+    
+            return newEncoders;
         });
         setIsEditorOpen(false);
         setEditingEncoder(null);
@@ -107,11 +107,11 @@ export const TransmissaoModal = ({
         });
     };
     
-    const toggleEncoderEnabled = (id: string, enabled: boolean) => {
-        // Garante que apenas um encoder pode estar ativo
+    // Lógica simplificada e robusta para garantir que apenas um encoder seja habilitado
+    const handleEnableEncoder = (idToEnable: string) => {
         setEncoders(prev => prev.map(enc => ({
             ...enc,
-            enabled: enc.id === id ? enabled : false
+            enabled: enc.id === idToEnable
         })));
     }
 
@@ -164,7 +164,7 @@ export const TransmissaoModal = ({
                                                 </>
                                             )}
                                         </div>
-                                        <span><input type="radio" name="encoder-enabled-radio" checked={enc.enabled} onChange={e => toggleEncoderEnabled(enc.id, e.target.checked)} onClick={e => e.stopPropagation()} /></span>
+                                        <span><input type="radio" name="encoder-enabled-radio" checked={enc.enabled} onChange={() => handleEnableEncoder(enc.id)} onClick={e => e.stopPropagation()} /></span>
                                         <span>{enc.name}</span>
                                         <span className="encoder-address">{`${enc.address}:${enc.port}`}</span>
                                     </li>

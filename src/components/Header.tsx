@@ -115,7 +115,6 @@ export const Header = ({
                     <div className="nav-item-dropdown">
                         <div className="nav-item"><Icon name="folder_open"/> Arquivo</div>
                         <div className="dropdown-content">
-                            <div className="dropdown-item" onClick={onOpenLibraryManager}><Icon name="folder_managed"/> Gerenciar Biblioteca</div>
                             <div className="dropdown-item" onClick={onLoadPlaylist}>Carregar Playlist...</div>
                             <div className="dropdown-item" onClick={onSavePlaylist}>Salvar Playlist...</div>
                             <div className="dropdown-item" onClick={onOpenGenerator}>Gerador de Playlists</div>

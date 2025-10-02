@@ -6,8 +6,9 @@ export interface FileNode {
     type: 'file' | 'folder';
     path: string;
     children?: FileNode[];
-    file?: File;
     isOffline?: boolean;
+    // FIX: Add optional file property to FileNode to support hydrated nodes with File objects.
+    file?: File;
 }
 
 // --- NOVA ESTRUTURA PARA A BIBLIOTECA DE MÚSICAS ---
@@ -57,7 +58,7 @@ export interface PlaylistItem {
     name: string;
     duration: number;
     formattedDuration: string;
-    file?: File; // Optional for placeholders
+    file?: File; // MANTIDO para compatibilidade com drag-and-drop e object URLs, mas não será mais armazenado no DB.
     path: string;
     type: 'music' | 'vignette' | 'event_placeholder' | 'commercial' | 'bloco_comercial_placeholder';
     isResolving?: boolean;

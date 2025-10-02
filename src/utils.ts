@@ -94,6 +94,30 @@ export const getAudioDuration = (file: File): Promise<number> =>
     }
   });
 
+export const getAudioDurationFromPath = (path: string): Promise<number> =>
+  new Promise((resolve) => {
+    if (!path) {
+        resolve(0);
+        return;
+    }
+    try {
+      const url = `file://${path}`; // Electron specific protocol
+      const audio = new Audio();
+      const cleanup = () => { audio.src = ''; };
+      audio.preload = 'metadata';
+      audio.onloadedmetadata = () => { resolve(isFinite(audio.duration) ? audio.duration : 0); cleanup(); };
+      audio.onerror = (e) => { 
+        console.warn(`Error loading audio metadata for path: ${path}`, e);
+        resolve(0); 
+        cleanup(); 
+      };
+      audio.src = url;
+    } catch {
+      resolve(0);
+    }
+  });
+
+
 export const flattenFolder = (node: FileNode): FileNode[] => {
   if (node.type === 'file') return [node];
   let files: FileNode[] = [];
@@ -312,55 +336,6 @@ export const extractMetadataFromPath = (relativePath: string, fileName: string):
 
 
 /* ================================
- * ÁRVORE (FILE SYSTEM ACCESS API)
- * ================================ */
-export const buildTreeFromHandle = async (
-    dirHandle: FileSystemDirectoryHandle
-): Promise<{ rootNode: FileNode, filesMap: Map<string, File> }> => {
-    
-    const filesMap = new Map<string, File>();
-
-    const processContents = async (
-        handle: FileSystemDirectoryHandle,
-        currentPath: string
-    ): Promise<FileNode[]> => {
-        const nodes: FileNode[] = [];
-        for await (const entry of handle.values()) {
-            const path = `${currentPath}/${entry.name}`;
-            if (entry.kind === 'directory') {
-                const children = await processContents(entry as FileSystemDirectoryHandle, path);
-                nodes.push({ name: entry.name, type: 'folder', path, children });
-            } else if (entry.kind === 'file') {
-                const ext = entry.name.split('.').pop()?.toLowerCase() || '';
-                if (AUDIO_EXTENSIONS.includes(ext)) {
-                    const file = await (entry as FileSystemFileHandle).getFile();
-                    nodes.push({ name: entry.name, type: 'file', path, file });
-                    filesMap.set(normPath(path), file);
-                }
-            }
-        }
-
-        nodes.sort((a, b) => {
-            return a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' });
-        });
-
-        return nodes;
-    };
-    
-    const children = await processContents(dirHandle, dirHandle.name);
-
-    const rootNode: FileNode = {
-        name: dirHandle.name,
-        type: 'folder',
-        path: dirHandle.name,
-        children: children,
-    };
-
-    return { rootNode, filesMap };
-};
-
-
-/* ================================
  * MERGE
  * ================================ */
 export const mergeNodes = (
@@ -490,4 +465,47 @@ export const libraryTreeToArray = (tree: LibraryTree): FileNode[] => {
     }
   }
   return arr;
+};
+
+// FIX: Add missing buildTreeFromHandle function to process directory handles in the browser.
+export const buildTreeFromHandle = async (
+  dirHandle: FileSystemDirectoryHandle,
+  parentPath: string = ''
+): Promise<{ rootNode: FileNode; filesMap: Map<string, File> }> => {
+  const filesMap = new Map<string, File>();
+  const currentPath = parentPath ? `${parentPath}/${dirHandle.name}` : dirHandle.name;
+
+  const children: FileNode[] = [];
+  for await (const entry of dirHandle.values()) {
+    const entryPath = `${currentPath}/${entry.name}`;
+    if (entry.kind === 'file') {
+      // FIX: Cast entry to FileSystemFileHandle to access the getFile method, as TypeScript may not narrow it from the iterator.
+      const file = await (entry as FileSystemFileHandle).getFile();
+      if (AUDIO_EXTENSIONS.some(ext => entry.name.toLowerCase().endsWith(`.${ext}`))) {
+        const fileNode: FileNode = {
+          name: entry.name,
+          type: 'file',
+          path: entryPath,
+        };
+        children.push(fileNode);
+        filesMap.set(normPath(entryPath), file);
+      }
+    } else if (entry.kind === 'directory') {
+      // FIX: Cast entry to FileSystemDirectoryHandle for the recursive call, as TypeScript may not narrow it from the iterator.
+      const { rootNode: childRoot, filesMap: childFilesMap } = await buildTreeFromHandle(entry as FileSystemDirectoryHandle, currentPath);
+      children.push(childRoot);
+      childFilesMap.forEach((file, path) => filesMap.set(path, file));
+    }
+  }
+
+  children.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+
+  const rootNode: FileNode = {
+    name: dirHandle.name,
+    type: 'folder',
+    path: currentPath,
+    children: children,
+  };
+
+  return { rootNode, filesMap };
 };

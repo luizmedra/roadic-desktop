@@ -1,5 +1,6 @@
 // FIX: Import HTMLAttributes to make it available for module augmentation.
 import type { HTMLAttributes } from 'react';
+import { FileNode } from './types'; // Import FileNode for IPC typing
 
 // Augment React's HTMLAttributes to include non-standard directory attributes
 declare module 'react' {
@@ -78,8 +79,12 @@ declare global {
       startStreaming: (config: any) => void;
       stopStreaming: () => void;
       sendStreamData: (data: Uint8Array) => void;
-      onStreamingStatus: (callback: (status: { status: string, message: string }) => void) => void;
+      onStreamingStatus: (callback: (status: { status: string, message: string }) => void) => () => void;
       removeAllListeners: (channel: string) => void;
+      updateMetadata: (songTitle: string) => void;
+      // --- NOVOS MÉTODOS PARA ARQUIVOS NATIVOS ---
+      selectFolder: () => Promise<string | null>;
+      readLibraryPaths: (paths: { [category: string]: string[] }) => Promise<{ [category: string]: FileNode[] }>;
     }
 
     interface Window {

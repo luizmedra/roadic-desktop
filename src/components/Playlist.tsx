@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useRef, useEffect } from 'react';
 import { PlaylistItem } from '../types';
 import { Icon } from './Icon';
 import { formatDuration } from '../utils';
@@ -11,12 +11,15 @@ export const Playlist = ({
     onDrop,
     onClear,
     onClearPlayed,
+    onClearVignettes,
     onSelectTrack,
     onOpenVignetteModal,
     onReorder,
     onContextMenu,
     playlistFinishTime,
     onShuffle,
+    openMenu,
+    setOpenMenu,
 }: {
     playlist: PlaylistItem[];
     currentTrack: PlaylistItem | null;
@@ -25,15 +28,18 @@ export const Playlist = ({
     onDrop: (dataTransfer: DataTransfer, index: number) => void;
     onClear: () => void;
     onClearPlayed: () => void;
+    onClearVignettes: () => void;
     onSelectTrack: (index: number) => void;
     onOpenVignetteModal: () => void;
     onReorder: (dragIndex: number, hoverIndex: number) => void;
     onContextMenu: (e: React.MouseEvent, item: PlaylistItem) => void;
     playlistFinishTime: Date | null;
     onShuffle: (mode: 'standard' | 'alternating' | 'preserve-vignettes') => void;
+    openMenu: string | null;
+    setOpenMenu: (menu: string | null) => void;
 }) => {
-    const [dragOver, setDragOver] = useState(false);
-    const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null);
+    const [dragOver, setDragOver] = React.useState(false);
+    const [dropTargetIndex, setDropTargetIndex] = React.useState<number | null>(null);
     const dragItem = useRef<number | null>(null);
     const dragOverItem = useRef<number | null>(null);
     const itemRefs = useRef<(HTMLLIElement | null)[]>([]);
@@ -42,34 +48,15 @@ export const Playlist = ({
         ? playlistFinishTime.toLocaleTimeString('pt-BR')
         : '--:--:--';
     
-    // Menu control
-    const [openMenu, setOpenMenu] = useState<'shuffle' | 'clear' | null>(null);
-    const menuContainerRef = useRef<HTMLDivElement>(null);
-    
     useEffect(() => {
         if (currentTrackIndex > -1 && itemRefs.current[currentTrackIndex]) {
             itemRefs.current[currentTrackIndex]?.scrollIntoView({
                 behavior: 'smooth',
-                block: 'start',
+                block: 'center',
             });
         }
-    }, [currentTrackIndex, playlist]);
+    }, [currentTrackIndex]);
 
-    // Click-outside handler (corrigido para "click")
-    useEffect(() => {
-        if (!openMenu) return;
-
-        const handleClickOutside = (event: MouseEvent) => {
-            if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
-                setOpenMenu(null);
-            }
-        };
-
-        document.addEventListener('click', handleClickOutside);
-        return () => {
-            document.removeEventListener('click', handleClickOutside);
-        };
-    }, [openMenu]);
 
     const handleDragStart = (e: React.DragEvent, index: number) => {
         if (playlist[index].isOffline) {
@@ -124,6 +111,11 @@ export const Playlist = ({
         setDragOver(false);
         setDropTargetIndex(null);
     }
+
+    const handleMenuClick = (menuId: string, event: React.MouseEvent) => {
+        event.stopPropagation();
+        setOpenMenu(openMenu === menuId ? null : menuId);
+    };
 
     const getItemClass = (item: PlaylistItem, index: number) => {
         let classes = 'playlist-item';
@@ -191,7 +183,7 @@ export const Playlist = ({
                     <span className="timer-value digital-font">{formattedPlaylistFinishTime}</span>
                 </div>
 
-                <div ref={menuContainerRef} style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexShrink: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexShrink: 0 }}>
                     <button className="btn-playlist-action" onClick={onOpenVignetteModal} disabled={playlist.length === 0} title="Inserir Vinhetas">
                         <Icon name="movie"/>
                     </button>
@@ -200,10 +192,7 @@ export const Playlist = ({
                         <button 
                             className="btn-playlist-action"
                             disabled={playlist.length < 2}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenMenu(openMenu === 'shuffle' ? null : 'shuffle');
-                            }}
+                            onClick={(e) => handleMenuClick('shuffle', e)}
                         >
                             <Icon name="shuffle" /> Embaralhar
                         </button>
@@ -222,27 +211,27 @@ export const Playlist = ({
                         )}
                     </div>
 
-                    <div className="playlist-header-dropdown">
+                     <div className="playlist-header-dropdown">
                         <button 
                             className="btn-playlist-action btn-clear"
                             disabled={playlist.length === 0}
-                            onClick={(e) => {
-                                e.stopPropagation();
-                                setOpenMenu(openMenu === 'clear' ? null : 'clear');
-                            }}
+                            onClick={(e) => handleMenuClick('clear', e)}
                         >
                             <Icon name="cleaning_services" /> Limpar
                         </button>
-                        {openMenu === 'clear' && (
+                         {openMenu === 'clear' && (
                             <div className="dropdown-content">
                                 <div className="dropdown-item" onClick={() => { onClearPlayed(); setOpenMenu(null); }}>
                                     <Icon name="playlist_remove" /> Limpar Somente Executados
+                                </div>
+                                <div className="dropdown-item" onClick={() => { onClearVignettes(); setOpenMenu(null); }}>
+                                    <Icon name="music_off" /> Limpar Vinhetas
                                 </div>
                                 <div className="dropdown-item destructive" onClick={() => { onClear(); setOpenMenu(null); }}>
                                     <Icon name="delete_sweep" /> Limpar Playlist Inteira
                                 </div>
                             </div>
-                        )}
+                         )}
                     </div>
                 </div>
             </div>
@@ -263,7 +252,7 @@ export const Playlist = ({
                     <ol className="playlist-list">
                         {playlist.map((item, index) => (
                             <li 
-                                ref={el => { itemRefs.current[index] = el; }}
+                                ref={el => { if(el) itemRefs.current[index] = el; }}
                                 key={item.id} 
                                 className={getItemClass(item, index)}
                                 onDoubleClick={() => !item.isOffline && onSelectTrack(index)}

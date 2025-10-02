@@ -3,6 +3,7 @@ import { FileNode, LibraryTree, MusicSubcategories } from '../types';
 import { Icon } from './Icon';
 
 // FIX: Changed the component definition to React.FC to correctly handle the 'key' prop in lists.
+// FIX: Add onRequestPermission prop to handle permission requests.
 interface FileSystemNodeProps {
     node: FileNode;
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void;
@@ -38,19 +39,6 @@ const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, ca
         <>
             <Icon name={node.isOffline ? "folder_off" : (isOpen ? "folder_open" : "folder")} />
             <span>{node.name} <span className="item-count">({node.children?.length ?? 0})</span></span>
-            {node.isOffline && (
-                <button 
-                    className="btn-reconnect" 
-                    onClick={(e) => {
-                        e.stopPropagation(); // Prevent summary click
-                        e.preventDefault();
-                        onRequestPermission(node);
-                    }}
-                    title="Solicitar permissão de acesso"
-                >
-                    Reconectar <Icon name="link" />
-                </button>
-            )}
         </>
     );
 
@@ -61,9 +49,11 @@ const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, ca
                     draggable={!node.isOffline}
                     onDragStart={handleDragStart}
                     onContextMenu={(e) => onContextMenu(e, node)}
-                    onClick={node.isOffline ? (e) => e.preventDefault() : undefined}
-                    style={node.isOffline ? { cursor: 'default' } : {}}
-                    title={node.isOffline ? "Acesso negado. Clique em 'Reconectar' para solicitar permissão." : node.name}
+                    // FIX: Call onRequestPermission when an offline folder is clicked.
+                    onClick={node.isOffline ? (e) => { e.preventDefault(); onRequestPermission(node); } : undefined}
+                    // FIX: Change cursor and title to indicate interactivity for offline folders.
+                    style={node.isOffline ? { cursor: 'pointer' } : {}}
+                    title={node.isOffline ? "Pasta indisponível. Clique para solicitar permissão." : node.name}
                 >
                     {summaryContent}
                 </summary>
@@ -71,6 +61,7 @@ const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, ca
                 {!node.isOffline && (
                     <ul>
                         {node.children && node.children.length > 0
+                            // FIX: Pass onRequestPermission to child nodes.
                             ? node.children.map((childNode: FileNode) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} onRequestPermission={onRequestPermission} />)
                             : <li className="empty-folder">Pasta vazia</li>
                         }
@@ -104,17 +95,19 @@ export const Library = ({
     onOpenCategorySelector,
     isLibraryConnected,
     onContextMenu,
-    onRequestPermission,
     libraryLoadError,
     onClearLibraryHandles,
+    // FIX: Add onRequestPermission prop to component signature.
+    onRequestPermission,
 }: { 
     libraryTree: LibraryTree, 
     onOpenCategorySelector: () => void,
     isLibraryConnected: boolean,
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
-    onRequestPermission: (node: FileNode) => void,
     libraryLoadError: Error | null;
     onClearLibraryHandles: () => void;
+    // FIX: Add onRequestPermission prop to type definition.
+    onRequestPermission: (node: FileNode) => void;
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
 

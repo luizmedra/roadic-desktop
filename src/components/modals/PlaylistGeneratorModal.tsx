@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { FileNode, LibraryTree } from '../../types';
-import { VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, getAudioDuration, getArtistsFromString, extractMetadataFromPath } from '../../utils';
+import { VIGNETTE_CATEGORIES, FOLDER_CATEGORIES, findNodeByPath, flattenFolder, getAudioDuration, getArtistsFromString, extractMetadataFromPath } from '../../utils';
 import { Icon } from '../Icon';
 import { FileSelectorModal } from './FileSelectorModal';
 import { FolderSelectorModal } from './FolderSelectorModal';
@@ -263,14 +263,14 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
                                 </div>
 
                                 <div className="form-group">
-                                    <label>Pastas de Músicas</label>
+                                    <label>Pastas de Audios</label>
                                     <div className="folder-selection-display">
                                         {musicFolders.length > 0 ? (
                                             <ul style={{ maxHeight: '100px', overflowY: 'auto' }}>
                                                 {musicFolders.map(folder => <li key={folder.path}><Icon name="folder" /> {folder.path.split('/').join(' / ')}</li>)}
                                             </ul>
                                         ) : (
-                                            <span className="no-folder-selected">Nenhuma pasta de música selecionada.</span>
+                                            <span className="no-folder-selected">Nenhuma pasta de áudio selecionada.</span>
                                         )}
                                         <div className="folder-selection-actions">
                                             <button onClick={() => setMusicFolderPaths([])} disabled={musicFolders.length === 0}>Limpar</button>
@@ -385,9 +385,9 @@ export const PlaylistGeneratorModal = ({ isOpen, onClose, libraryTree, setConfir
                     libraryTree={libraryTree}
                     onSelect={setMusicFolderPaths}
                     allowMultiple={true}
-                    title="Selecionar Pastas de Música"
+                    title="Selecionar Pastas de Áudio"
                     initialSelectedPaths={musicFolderPaths}
-                    allowedCategories={['Músicas']}
+                    allowedCategories={FOLDER_CATEGORIES}
                 />
             )}
             {isVignetteFolderSelectorOpen && (
