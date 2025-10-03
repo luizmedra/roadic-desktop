@@ -270,8 +270,8 @@ export const App = () => {
     const playerPathRefA = useRef<string | null>(null);
     const playerPathRefB = useRef<string | null>(null);
     const activePlayerRef = useRef<'a' | 'b'>('a');
-    // FIX: Add isTransitioningRef to prevent race conditions during track changes.
-    const isTransitioningRef = useRef(false);
+    // FIX: Renamed to isChangingTrackRef and will be used to prevent race conditions during ALL track changes.
+    const isChangingTrackRef = useRef(false);
     
     const silenceDetectionRef = useRef<{
         isMonitoring: boolean;
@@ -478,7 +478,11 @@ export const App = () => {
         if (audioRefA.current) { audioRefA.current.pause(); audioRefA.current.currentTime = 0; }
         if (audioRefB.current) { audioRefB.current.pause(); audioRefB.current.currentTime = 0; }
         setCurrentTrackIndex(-1);
+        isChangingTrackRef.current = false; // Ensure lock is released on stop.
         setPlayedTracks(new Set());
+        // FIX: Reset timer state on stop to prevent stale data on next play.
+        setCurrentTime(0);
+        setDuration(0);
     }, []);
     
     const handleSeek = useCallback((time: number) => {
@@ -497,14 +501,15 @@ export const App = () => {
     }, []);
 
     const handleNextTrack = useCallback(async (isManualSkip = false) => {
-        if (isTransitioningRef.current && !isManualSkip) {
+        if (isChangingTrackRef.current && !isManualSkip) {
             console.log("[Transition] Bloqueando handleNextTrack pois uma transição já está em andamento.");
             return;
         }
+        isChangingTrackRef.current = true; // Set lock for all track changes.
         
         if (isManualSkip) {
             console.log("[Transition] Pulo manual, limpando valores de ganho agendados.");
-            isTransitioningRef.current = false; // Reset lock on manual skip
+            // No need to reset lock here, playTrack will do it.
             const context = audioContextRef.current;
             if (context) {
                 const now = context.currentTime;
@@ -571,6 +576,9 @@ export const App = () => {
                 if (firstPlayableOnRepeat !== -1) {
                     setPlaylist(playlistForRepeat);
                     setPlayedTracks(new Set<string>());
+                    // FIX: Reset timers when repeating playlist.
+                    setCurrentTime(0);
+                    setDuration(0);
                     setCurrentTrackIndex(firstPlayableOnRepeat);
                     setAutoPlay(true);
                 } else {
@@ -587,6 +595,9 @@ export const App = () => {
     
         setPlaylist(futurePlaylist);
         setPlayedTracks(newPlayedTracks);
+        // FIX: Reset timers on any track change to prevent using stale duration.
+        setCurrentTime(0);
+        setDuration(0);
         setCurrentTrackIndex(nextIndex);
         setAutoPlay(true);
     
@@ -596,6 +607,7 @@ export const App = () => {
         if (vozBrasilAudioRef.current) {
             vozBrasilAudioRef.current.pause();
             vozBrasilAudioRef.current.src = '';
+            isChangingTrackRef.current = false;
         }
         if (vozBrasilTimerRef.current) {
             clearInterval(vozBrasilTimerRef.current);
@@ -611,7 +623,7 @@ export const App = () => {
     }, [handleNextTrack]);
 
     const handleTrackEnd = useCallback(() => {
-        if (isTransitioningRef.current) {
+        if (isChangingTrackRef.current) {
             console.log("[onended] Ignorando pois uma transição já está em andamento.");
             return;
         }
@@ -705,6 +717,8 @@ export const App = () => {
     
     const handleSelectTrack = (index: number) => {
         ensureAudioContext();
+        isChangingTrackRef.current = true; // Set lock
+
         if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
     
         const newPlayedTracks = new Set<string>();
@@ -715,6 +729,9 @@ export const App = () => {
     
         if (currentTrackIndex === index) return;
     
+        // FIX: Reset timers when selecting a new track.
+        setCurrentTime(0);
+        setDuration(0);
         setCurrentTrackIndex(index);
         setAutoPlay(true);
     };
@@ -726,7 +743,11 @@ export const App = () => {
         } else {
             const prevIndex = playlist.slice(0, currentTrackIndex).reverse().findIndex(t => !t.isOffline);
             if(prevIndex !== -1) {
+                isChangingTrackRef.current = true; // Set lock only on actual track change
                 const actualIndex = currentTrackIndex - 1 - prevIndex;
+                 // FIX: Reset timers when going to previous track.
+                 setCurrentTime(0);
+                 setDuration(0);
                  setCurrentTrackIndex(actualIndex);
                  setAutoPlay(true);
             }
@@ -790,13 +811,13 @@ export const App = () => {
     }, []);
     
     const triggerSilenceFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
-        if (isTransitioningRef.current) {
+        if (isChangingTrackRef.current) {
             console.log("[Silence Fade] Bloqueado, transição já em andamento.");
             return;
         }
         
         console.log(`[Silence Fade] 🎵→🎶 Iniciando fade automático: "${currentTrack?.name}" → "${nextTrack.name}"`);
-        isTransitioningRef.current = true;
+        isChangingTrackRef.current = true;
 
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
@@ -805,7 +826,7 @@ export const App = () => {
         const context = audioContextRef.current;
 
         if (!context || !activeAudio || !inactiveAudio || !activeGain || !inactiveGain) {
-            isTransitioningRef.current = false;
+            isChangingTrackRef.current = false;
             return;
         }
         
@@ -844,7 +865,7 @@ export const App = () => {
             silenceDetectionRef.current.silenceStartTime = null;
             
             // Unlock after transition is fully complete
-            setTimeout(() => { isTransitioningRef.current = false; }, 100);
+            setTimeout(() => { isChangingTrackRef.current = false; }, 100);
             
         }, emergencyFadeDuration * 1000);
 
@@ -855,7 +876,7 @@ export const App = () => {
         const detection = silenceDetectionRef.current;
         const currentPlayingTrack = playlist[currentTrackIndex] || null;
 
-        if (!analyser || !isPlaying || !currentPlayingTrack || isTransitioningRef.current) {
+        if (!analyser || !isPlaying || !currentPlayingTrack || isChangingTrackRef.current) {
             detection.isMonitoring = false;
             return;
         }
@@ -1119,7 +1140,7 @@ export const App = () => {
     }, [isMicActive, isAnyCartPadPlaying]);
 
     useEffect(() => {
-        if (isTransitioningRef.current) return;
+        if (isChangingTrackRef.current) return;
 
         const DUCK_FADE_DOWN_DURATION = 0.8; 
         const DUCK_FADE_UP_DURATION = 1.2;   
@@ -1627,79 +1648,85 @@ export const App = () => {
         
         const playTrack = async () => {
             ensureAudioContext();
-            if (!currentTrack || !activeAudio || isVozBrasilActive) return;
-
-            if (currentTrack.duration > 0 && !currentTrack.isResolving) {
-                if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
-                    return; 
-                }
-                
-                let logType: PlaybackLogEntry['type'] = currentTrack.type;
-
-                if (currentTrack.isStream) {
-                    logType = 'stream';
-                }
-                
-                const category = findCategoryForPath(currentTrack.path);
-                const genre = logType === 'music' ? findSubcategoryForPath(currentTrack.path) : undefined;
-                
-                await db.addLogEntry({
-                    source: 'Playlist',
-                    type: logType,
-                    name: currentTrack.name,
-                    path: currentTrack.path,
-                    artist: logType === 'music' ? (currentTrack.artist || null) : null,
-                    duration: currentTrack.duration,
-                    category: category || undefined,
-                    genre: genre,
-                });
+            if (!currentTrack || !activeAudio || isVozBrasilActive) {
+                isChangingTrackRef.current = false;
+                return;
             }
-    
-            const activePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefA : playerPathRefB;
-            if (currentTrack.isStream) {
-                 activeAudio.src = currentTrack.path;
-                 activePlayerPathRef.current = currentTrack.path;
-            } else if (currentTrack.file) {
-                if (activePlayerPathRef.current !== currentTrack.path) {
-                    activeAudio.src = URL.createObjectURL(currentTrack.file);
-                    activePlayerPathRef.current = currentTrack.path;
+
+            try {
+                if (currentTrack.duration > 0 && !currentTrack.isResolving) {
+                    if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
+                        return; 
+                    }
+                    
+                    let logType: PlaybackLogEntry['type'] = currentTrack.type;
+
+                    if (currentTrack.isStream) {
+                        logType = 'stream';
+                    }
+                    
+                    const category = findCategoryForPath(currentTrack.path);
+                    const genre = logType === 'music' ? findSubcategoryForPath(currentTrack.path) : undefined;
+                    
+                    await db.addLogEntry({
+                        source: 'Playlist',
+                        type: logType,
+                        name: currentTrack.name,
+                        path: currentTrack.path,
+                        artist: logType === 'music' ? (currentTrack.artist || null) : null,
+                        duration: currentTrack.duration,
+                        category: category || undefined,
+                        genre: genre,
+                    });
                 }
-            } else {
-                 if (currentTrack.path && typeof currentTrack.path === 'string') {
-                     const fileUrl = toFileURL(currentTrack.path);
-                     if (fileUrl) {
-                        activeAudio.src = fileUrl;
+        
+                const activePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefA : playerPathRefB;
+                if (currentTrack.isStream) {
+                     activeAudio.src = currentTrack.path;
+                     activePlayerPathRef.current = currentTrack.path;
+                } else if (currentTrack.file) {
+                    if (activePlayerPathRef.current !== currentTrack.path) {
+                        activeAudio.src = URL.createObjectURL(currentTrack.file);
                         activePlayerPathRef.current = currentTrack.path;
+                    }
+                } else {
+                     if (currentTrack.path && typeof currentTrack.path === 'string') {
+                         const fileUrl = toFileURL(currentTrack.path);
+                         if (fileUrl) {
+                            activeAudio.src = fileUrl;
+                            activePlayerPathRef.current = currentTrack.path;
+                         } else {
+                            console.warn("[Player] Caminho inválido para fallback file://", currentTrack.path);
+                            handleNextTrack(true);
+                            return;
+                         }
                      } else {
-                        console.warn("[Player] Caminho inválido para fallback file://", currentTrack.path);
+                        console.warn("Attempted to play a track without a file or stream URL:", currentTrack);
                         handleNextTrack(true);
                         return;
                      }
-                 } else {
-                    console.warn("Attempted to play a track without a file or stream URL:", currentTrack);
-                    handleNextTrack(true);
-                    return;
-                 }
-            }
-    
-            if (currentTrack.isSnippet && currentTrack.snippetStartTime) {
-                activeAudio.currentTime = currentTrack.snippetStartTime;
-            } else {
-                 activeAudio.currentTime = 0;
-            }
-    
-            try {
+                }
+        
+                if (currentTrack.isSnippet && currentTrack.snippetStartTime) {
+                    activeAudio.currentTime = currentTrack.snippetStartTime;
+                } else {
+                     activeAudio.currentTime = 0;
+                }
+        
                 activeAudio.load();
                 await activeAudio.play();
                 setIsPlaying(true);
+
             } catch (error) {
-                console.error("Error playing audio:", error);
+                console.error("Error playing audio in playTrack:", error);
                 setIsPlaying(false);
+            } finally {
+                isChangingTrackRef.current = false; // Release lock after play starts or fails.
             }
         };
 
         const runPlayback = async () => {
-            if (autoPlay && currentTrackIndex > -1 && currentTrack && !isResolvingEvent) {
+            if (autoPlay && currentTrackIndex > -1 && currentTrack && !isResolvingEvent) { // Note: isResolvingEvent is different from isChangingTrackRef
                 setAutoPlay(false);
 
                 if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
@@ -1732,7 +1759,7 @@ export const App = () => {
     useEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
-        if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream || isTransitioningRef.current) {
+        if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream || isChangingTrackRef.current) {
             return;
         }
     
@@ -1755,7 +1782,7 @@ export const App = () => {
             
             if (canTransition && timeRemaining <= fadeSettings.overlap) {
                 console.log(`[Transition] Crossfade por tempo iniciado para: "${currentTrack?.name}"`);
-                isTransitioningRef.current = true;
+                isChangingTrackRef.current = true;
     
                 const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
                 const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
@@ -1763,7 +1790,7 @@ export const App = () => {
                 const context = audioContextRef.current;
     
                 if (!context || !inactiveAudio || !activeGain || !inactiveGain || !nextTrack.file) {
-                    isTransitioningRef.current = false;
+                    isChangingTrackRef.current = false;
                     return;
                 }
     
@@ -1791,9 +1818,12 @@ export const App = () => {
                         activeAudio.pause();
                     }
                     setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
+                    // FIX: Reset timers on track change via transition.
+                    setCurrentTime(0);
+                    setDuration(0);
                     setCurrentTrackIndex(nextPlayableIndex);
                     activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
-                    isTransitioningRef.current = false;
+                    isChangingTrackRef.current = false;
                 }, fadeOutDuration * 1000);
                 return;
             }
@@ -2165,7 +2195,7 @@ export const App = () => {
                             if (permission === 'granted') {
                                 const { rootNode, filesMap } = await buildTreeFromHandle(handle);
                                 categoryNodes.push(rootNode);
-                                filesMap.forEach((file, path) => allFilesMap.set(normPath(path), file));
+                                filesMap.forEach((file, path) => allFilesMap.set(path, file));
                             } else {
                                 console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
                                 categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
@@ -2401,7 +2431,7 @@ export const App = () => {
             const item = target as PlaylistItem;
             setCoPilotModalConfig({
                 mode: 'CONTENT_ASSISTANT',
-                prompt: `Crie um texto curto para rádio com curiosidades sobre a música "${getTitleFromFileName(item.name)}". O texto deve ser puramente informativo, para o locutor ler.`,
+                prompt: `Crie um texto curto para rádio com curiosidades sobre a música "${getTitleFromFileName(item.name)}". O texto deve ser puramente informativo, para o locutor ler ao vivo.`,
                 targetItemName: item.name,
                 insertIndex: 0,
             });
@@ -2519,7 +2549,7 @@ export const App = () => {
     };
     
     useEffect(() => {
-        if (!contextMenu) return;
+        if (isChangingTrackRef.current) return;
 
         const handleClickOutside = (event: MouseEvent) => {
             const target = event.target as HTMLElement;
@@ -3132,6 +3162,8 @@ export const App = () => {
     };
     
     const updateProgress = (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        // The lock check is the most important part of this fix.
+        if (isChangingTrackRef.current) return;
         const audio = e.currentTarget;
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
     
