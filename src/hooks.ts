@@ -139,51 +139,29 @@ export const useScheduler = ({
                 transient: true,
             });
         } else if (e.action === 'musica_aleatoria') {
-            const folderPath = (e as MusicaAleatoriaEvent).folderPath;
-            const folderNode = folderPath ? findNodeByPath(folderPath, libraryTree) : null;
-            if (folderNode?.type === 'folder') {
-                const musicFiles = flattenFolder(folderNode).filter(f => f.file);
-                if (musicFiles.length > 0) {
-                    const randomFileNode = musicFiles[Math.floor(Math.random() * musicFiles.length)];
-                    const file = randomFileNode.file!;
-                    const duration = await getAudioDuration(file);
-                    items.push({
-                        id: `evt_${e.id}_${triggerTime.getTime()}`, name: `[EVENTO] ${randomFileNode.name}`, duration: duration,
-                        formattedDuration: formatDuration(duration), file: file, path: randomFileNode.path, type: 'music', event: e,
-                        transient: true,
-                    });
-                }
-            }
+            items.push({
+                id: `evt_placeholder_${e.id}_${triggerTime.getTime()}`,
+                name: `[EVENTO] ${e.name}`,
+                duration: 0,
+                formattedDuration: '00:00',
+                path: `event_placeholder_${e.id}`,
+                type: 'event_placeholder',
+                event: e,
+                runTime: triggerTime,
+                transient: true,
+            });
         } else if (e.action === 'tocar_audio_selecionado') {
-            const eventData = e as TocarAudioSelecionadoEvent;
-            const node = findNodeByPath(eventData.filePath, libraryTree);
-            if (node && node.file) {
-                const duration = await getAudioDuration(node.file);
-                const category = findCategoryForPath(node.path);
-                
-                let itemType: 'music' | 'vignette' | 'commercial';
-                if (category === 'Spots Comerciais') {
-                    itemType = 'commercial';
-                } else if (category && VIGNETTE_CATEGORIES.includes(category)) {
-                    itemType = 'vignette';
-                } else {
-                    itemType = 'music';
-                }
-
-                items.push({
-                    id: `evt_${e.id}_${triggerTime.getTime()}`,
-                    name: `[EVENTO] ${node.name}`,
-                    duration: duration,
-                    formattedDuration: formatDuration(duration),
-                    file: node.file,
-                    path: node.path,
-                    type: itemType,
-                    transient: true,
-                    event: e,
-                });
-            } else {
-                console.warn(`[Scheduler] Could not find file for event "${e.name}": ${eventData.filePath}`);
-            }
+             items.push({
+                id: `evt_placeholder_${e.id}_${triggerTime.getTime()}`,
+                name: `[EVENTO] ${e.name}`,
+                duration: 0,
+                formattedDuration: '00:00',
+                path: `event_placeholder_${e.id}`,
+                type: 'event_placeholder',
+                event: e,
+                runTime: triggerTime,
+                transient: true,
+            });
         } else if (e.action === 'hora_certa' || e.action === 'temperatura' || e.action === 'voz_brasil') {
             let name = '[EVENTO]';
             if (e.action === 'hora_certa') name = '[HORA CERTA]';
@@ -196,7 +174,7 @@ export const useScheduler = ({
             });
         }
         return items;
-    }, [libraryTree, findCategoryForPath]);
+    }, []);
     
     const handleTriggerEventsBatch = useCallback(async (eventRuns: {event: SchedulerEvent, runTime: Date}[]) => {
         console.log(`[Scheduler] Triggering batch of ${eventRuns.length} events.`);

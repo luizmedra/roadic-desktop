@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent } from './types';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent } from './types';
 import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, getTitleFromFileName, getArtistsFromString, getLocalDateString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
@@ -252,6 +252,8 @@ export const App = () => {
     const [radioPrograms, setRadioPrograms] = useState<RadioProgram[]>([]);
     const [commercialContracts, setCommercialContracts] = useState<CommercialContract[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
+    // NOVO: Estado para evitar condição de corrida na resolução de eventos
+    const [isResolvingEvent, setIsResolvingEvent] = useState(false);
 
     const currentTrack = playlist[currentTrackIndex] || null;
 
@@ -868,8 +870,14 @@ export const App = () => {
             detection.isMonitoring = false;
             return;
         }
-
+        
+        // --- DEFENSIVE CHECK ---
         const nextTrack = playlist[nextPlayableIndex];
+        if (nextTrack.type === 'event_placeholder' || nextTrack.type === 'bloco_comercial_placeholder') {
+            detection.isMonitoring = false;
+            return; // Do not monitor if the next item is a placeholder
+        }
+
         const shouldMonitor = fadeSettings.musicToJingleFade && (nextTrack.type === 'vignette' || nextTrack.type === 'commercial');
         if (!shouldMonitor) {
             detection.isMonitoring = false;
@@ -1369,7 +1377,6 @@ export const App = () => {
     
         let newItems: PlaylistItem[] = [];
     
-        // ... (all the logic for hora_certa, temperatura, etc.)
         if (schedulerEvent.action === 'hora_certa' || schedulerEvent.action === 'temperatura') {
             const createPlaylistItemFromFileNode = async (fileNode: FileNode, namePrefix: string): Promise<PlaylistItem | null> => {
                 if (!fileNode.file) return null;
@@ -1434,7 +1441,6 @@ export const App = () => {
             }
         } else if (schedulerEvent.action === 'voz_brasil') {
             handleStartVozDoBrasil();
-            // Voz do Brasil handles its own state, so we remove the placeholder and indicate success.
             setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
             return true;
         } else if (schedulerEvent.action === 'carregar_playlist' || schedulerEvent.action === 'bloco_comercial') {
@@ -1535,8 +1541,59 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
+             // FIX: The 'config' variable was not defined. It should be 'teaserConfig' which was parsed from the event content on the previous line.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
+        } else if (schedulerEvent.action === 'musica_aleatoria') {
+            const eventData = schedulerEvent as MusicaAleatoriaEvent;
+            const folderPath = eventData.folderPath;
+            const folderNode = folderPath ? findNodeByPath(folderPath, libraryTree) : null;
+            if (folderNode?.type === 'folder') {
+                const musicFiles = flattenFolder(folderNode).filter(f => f.file && !f.isOffline);
+                if (musicFiles.length > 0) {
+                    const randomFileNode = musicFiles[Math.floor(Math.random() * musicFiles.length)];
+                    if (randomFileNode && randomFileNode.file) {
+                        const duration = await getAudioDuration(randomFileNode.file);
+                        const metadata = extractMetadataFromPath(randomFileNode.path, randomFileNode.name);
+                        newItems.push({
+                            id: `evt_resolved_${schedulerEvent.id}_${Date.now()}`,
+                            name: `[EVENTO] ${metadata.title}`,
+                            duration,
+                            formattedDuration: formatDuration(duration),
+                            file: randomFileNode.file,
+                            path: randomFileNode.path,
+                            type: 'music',
+                            transient: true,
+                            event: schedulerEvent,
+                            artist: metadata.artist,
+                            album: metadata.album,
+                        });
+                    }
+                }
+            }
+        } else if (schedulerEvent.action === 'tocar_audio_selecionado') {
+            const eventData = schedulerEvent as TocarAudioSelecionadoEvent;
+            const node = findNodeByPath(eventData.filePath, libraryTree);
+            if (node && node.file && !node.isOffline) {
+                const duration = await getAudioDuration(node.file);
+                const itemType = resolvePlaylistItemType(node);
+                const metadata = extractMetadataFromPath(node.path, node.name);
+                newItems.push({
+                    id: `evt_resolved_${schedulerEvent.id}_${Date.now()}`,
+                    name: `[EVENTO] ${metadata.title}`,
+                    duration,
+                    formattedDuration: formatDuration(duration),
+                    file: node.file,
+                    path: node.path,
+                    type: itemType,
+                    transient: true,
+                    event: schedulerEvent,
+                    artist: metadata.artist,
+                    album: metadata.album,
+                });
+            } else {
+                console.warn(`[Scheduler] Could not find file for event "${schedulerEvent.name}": ${eventData.filePath}`);
+            }
         }
     
         setPlaylist(p => {
@@ -1553,7 +1610,6 @@ export const App = () => {
                     return [...newPlaylist, ...newItems];
                 }
     
-                // CRITICAL FIX: Splice logic now correctly handles empty resolutions.
                 newPlaylist.splice(index, 1, ...newItems);
                 if(newItems.length === 0) {
                     console.warn(`[Scheduler] Could not resolve event "${schedulerEvent.name}". Removing placeholder.`);
@@ -1643,31 +1699,35 @@ export const App = () => {
         };
 
         const runPlayback = async () => {
-            if (autoPlay && currentTrackIndex > -1 && currentTrack) {
+            if (autoPlay && currentTrackIndex > -1 && currentTrack && !isResolvingEvent) {
                 setAutoPlay(false);
-    
+
                 if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
-                    const resolutionSuccessful = await resolvePlaceholderAtIndex(currentTrackIndex);
-                    if (resolutionSuccessful) {
-                        const isClearAction = currentTrack.event?.action === 'carregar_playlist' && (currentTrack.event as CarregarPlaylistEvent).loadBehavior === 'clear';
-                        if (isClearAction) {
-                            setCurrentTrackIndex(0);
+                    setIsResolvingEvent(true);
+                    try {
+                        const resolutionSuccessful = await resolvePlaceholderAtIndex(currentTrackIndex);
+                        if (resolutionSuccessful) {
+                            const isClearAction = currentTrack.event?.action === 'carregar_playlist' && (currentTrack.event as CarregarPlaylistEvent).loadBehavior === 'clear';
+                            if (isClearAction) {
+                                setCurrentTrackIndex(0);
+                            }
+                            if (currentTrack.event?.action !== 'voz_brasil') {
+                                setAutoPlay(true);
+                            }
+                        } else {
+                            handleNextTrack(true);
                         }
-                        if (currentTrack.event?.action !== 'voz_brasil') {
-                            setAutoPlay(true);
-                        }
-                    } else {
-                        // If resolution fails (e.g., audio not found), cleanly skip to the next track.
-                        handleNextTrack(true);
+                    } finally {
+                        setIsResolvingEvent(false);
                     }
                 } else {
                     playTrack();
                 }
             }
         };
-    
+
         runPlayback();
-    }, [autoPlay, currentTrackIndex, playlist, currentTrack, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
+    }, [autoPlay, currentTrackIndex, currentTrack, isResolvingEvent, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
 
     useEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -1681,6 +1741,11 @@ export const App = () => {
     
         if (fadeSettings.enabled && nextPlayableIndex !== -1) {
             const nextTrack = playlist[nextPlayableIndex];
+            
+            if (!nextTrack || nextTrack.type === 'event_placeholder' || nextTrack.type === 'bloco_comercial_placeholder') {
+                return;
+            }
+
             const canTransition = currentTrack?.type === 'music' && 
                                   nextTrack.type === 'music' && 
                                   !currentTrack.isSnippet && 

@@ -24,13 +24,13 @@ let lastLogTime = 0;
 let reconnectAttempts = 0;
 let currentMetadata = '';
 
-// Frame MP3 de silêncio válido para manter a conexão viva se não houver áudio.
-const MP3_SILENCE_FRAME = Buffer.from([
-    0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
-]);
+// FIX: Quadro de silêncio MP3 válido para 128kbps, 44.1kHz, Mono.
+// O anterior era estéreo e de tamanho incorreto, corrompendo o stream para players web.
+// Tamanho do quadro: 144 * 128000 / 44100 = 417.3... => 417 bytes.
+const MP3_SILENCE_FRAME = Buffer.alloc(417);
+// Cabeçalho: Sync(FF FB), MPEG1-L3, 128k, 44.1k, no padding, mono(C0)
+MP3_SILENCE_FRAME.writeUInt32BE(0xFFFB90C0, 0);
+
 
 function resetStreamingState() {
     streamReady = false;
