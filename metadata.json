@@ -1,6 +1,6 @@
 {
-  "name": "Roadic Desktop -24-09-19-00 - IMplementação ON Air Transmissao",
-  "description": "Ajuste nos fades e retorno icone de vinheta",
+  "name": " Roadic Desktop -03-10 -13hrs - Implantacao Gravacao",
+  "description": "evento audio aleatorio resolvido",
   "requestFramePermissions": [
     "geolocation",
     "microphone"

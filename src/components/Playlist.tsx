@@ -52,7 +52,7 @@ export const Playlist = ({
         if (currentTrackIndex > -1 && itemRefs.current[currentTrackIndex]) {
             itemRefs.current[currentTrackIndex]?.scrollIntoView({
                 behavior: 'smooth',
-                block: 'center',
+                block: 'start',
             });
         }
     }, [currentTrackIndex]);

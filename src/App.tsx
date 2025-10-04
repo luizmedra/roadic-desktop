@@ -35,6 +35,7 @@ import { RadioProgramModal } from './components/modals/RadioProgramModal';
 import { AILogsModal } from './components/modals/AILogsModal';
 import { DSPModal } from './components/modals/DSPModal';
 import { CommercialContractModal } from './components/modals/CommercialContractModal';
+import { RecordingModal } from './components/modals/RecordingModal';
 
 
 // --- Library Manager Modal Component ---
@@ -176,6 +177,7 @@ export const App = () => {
     const [isAILogsModalOpen, setIsAILogsModalOpen] = useState(false);
     const [isDSPModalOpen, setIsDSPModalOpen] = useState(false);
     const [isCommercialContractModalOpen, setIsCommercialContractModalOpen] = useState(false);
+    const [isRecordingModalOpen, setIsRecordingModalOpen] = useState(false);
 
     // Data and Config States
     const [schedulerEvents, setSchedulerEvents] = useState<SchedulerEvent[]>([]);
@@ -314,6 +316,7 @@ export const App = () => {
     const eqFilterNodesRef = useRef<BiquadFilterNode[]>([]);
     const dspCompressorNodeRef = useRef<DynamicsCompressorNode | null>(null);
     const dspChainOutNodeRef = useRef<GainNode | null>(null);
+    const recordingDestinationNodeRef = useRef<MediaStreamAudioDestinationNode | null>(null);
     
     const audioWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
     
@@ -399,6 +402,11 @@ export const App = () => {
         broadcastMixBus.gain.value = 1.0;
         broadcastMixBusRef.current = broadcastMixBus;
         
+        // Create a destination node for recording the broadcast mix
+        const recordingDestination = context.createMediaStreamDestination();
+        broadcastMixBus.connect(recordingDestination);
+        recordingDestinationNodeRef.current = recordingDestination;
+
         const stereoToMonoMixer = context.createGain();
         stereoToMonoMixerRef.current = stereoToMonoMixer;
         dspChainOut.connect(stereoToMonoMixer);
@@ -3301,6 +3309,7 @@ export const App = () => {
                 onOpenAILogs={() => setIsAILogsModalOpen(true)}
                 onOpenCommercialContracts={() => setIsCommercialContractModalOpen(true)}
                 onOpenLibraryManager={() => setIsLibraryManagerOpen(true)}
+                onOpenRecordingModal={() => setIsRecordingModalOpen(true)}
                 upcomingEventInfo={upcomingEventInfo}
                 currentProgramName={currentProgramName}
                 isBroadcasting={isBroadcasting}
@@ -3570,6 +3579,15 @@ export const App = () => {
                 onDeleteContract={handleDeleteCommercialContract}
                 libraryTree={libraryTree}
             />
+
+            {isRecordingModalOpen && (
+                 <RecordingModal
+                    isOpen={isRecordingModalOpen}
+                    onClose={() => setIsRecordingModalOpen(false)}
+                    audioStream={recordingDestinationNodeRef.current?.stream || null}
+                />
+            )}
+
 
             {isLoading && !confirmation && (
                 <div className="loading-overlay">

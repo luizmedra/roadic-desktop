@@ -20,7 +20,6 @@ const themes = [
     { id: 'grafite-elegante-theme', name: 'Grafite Elegante', color: '#36454F', textColor: '#EAEAEA' },
     { id: 'menta-refrescante-theme', name: 'Menta Refrescante', color: '#2E8B57', textColor: '#F0FFF0' },
     { id: 'rubi-intenso-theme', name: 'Rubi Intenso', color: '#7B1113', textColor: '#F5DEB3' },
-    // Adicione esta linha no final do array 'themes'
     { id: 'dark-absoluto-theme', name: 'Dark Absoluto', color: '#0d0d0d', textColor: '#EAEAEA' },
 ];
 
@@ -41,6 +40,7 @@ export const Header = ({
     onOpenReports,
     onOpenCoPilot,
     onOpenRadioProgram,
+    onOpenRecordingModal,   // <<< NOVA PROP AQUI
     onOpenAILogs,
     onOpenCommercialContracts,
     onOpenLibraryManager,
@@ -73,6 +73,7 @@ export const Header = ({
     onOpenReports: () => void;
     onOpenCoPilot: () => void;
     onOpenRadioProgram: () => void;
+    onOpenRecordingModal: () => void;   // <<< TIPO DECLARADO
     onOpenAILogs: () => void;
     onOpenCommercialContracts: () => void;
     onOpenLibraryManager: () => void;
@@ -118,6 +119,7 @@ export const Header = ({
                             <div className="dropdown-item" onClick={onLoadPlaylist}>Carregar Playlist...</div>
                             <div className="dropdown-item" onClick={onSavePlaylist}>Salvar Playlist...</div>
                             <div className="dropdown-item" onClick={onOpenGenerator}>Gerador de Playlists</div>
+                             <div className="dropdown-item" onClick={onOpenRecordingModal}><Icon name="fiber_manual_record"/> Gravar Programação...</div>
                         </div>
                     </div>
                     <div className="nav-item" onClick={onOpenScheduler}><Icon name="calendar_month"/> Agendador</div>
