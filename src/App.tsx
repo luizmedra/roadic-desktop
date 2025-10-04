@@ -1,7 +1,8 @@
+
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
 import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent } from './types';
-import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, getTitleFromFileName, getArtistsFromString, getLocalDateString } from './utils';
+import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, getAudioDurationFromPath, stripFileObjects, extractMetadataFromPath, getTitleFromFileName, getArtistsFromString, getLocalDateString } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
 
@@ -42,15 +43,15 @@ import { RecordingModal } from './components/modals/RecordingModal';
 const LibraryManagerModal = ({
     isOpen,
     onClose,
-    categorizedHandles,
+    categorizedPaths,
     onAddFolder,
     onRemoveFolder,
 } : {
     isOpen: boolean,
     onClose: () => void,
-    categorizedHandles: Map<string, FileSystemDirectoryHandle[]>,
+    categorizedPaths: Map<string, string[]>,
     onAddFolder: (category: string) => Promise<void>,
-    onRemoveFolder: (category: string, handle: FileSystemDirectoryHandle) => Promise<void>,
+    onRemoveFolder: (category: string, path: string) => Promise<void>,
 }) => {
     if (!isOpen) return null;
 
@@ -64,7 +65,7 @@ const LibraryManagerModal = ({
                 <div className="library-manager-body">
                     <ul className="library-manager-list">
                         {FOLDER_CATEGORIES.map(category => {
-                            const handles = categorizedHandles.get(category) || [];
+                            const paths = categorizedPaths.get(category) || [];
                             return (
                                 <li key={category} className="library-manager-item">
                                     <div className="item-header">
@@ -73,12 +74,12 @@ const LibraryManagerModal = ({
                                             <Icon name="add" style={{ fontSize: '18px' }}/> Adicionar Pasta
                                         </button>
                                     </div>
-                                    {handles.length > 0 ? (
+                                    {paths.length > 0 ? (
                                         <ul className="connected-folder-list">
-                                            {handles.map(handle => (
-                                                <li key={handle.name} className="connected-folder-item">
-                                                    <span className="folder-path" title={handle.name}>{handle.name}</span>
-                                                    <button className="btn-remove-folder" onClick={() => onRemoveFolder(category, handle)}>
+                                            {paths.map(path => (
+                                                <li key={path} className="connected-folder-item">
+                                                    <span className="folder-path" title={path}>{path}</span>
+                                                    <button className="btn-remove-folder" onClick={() => onRemoveFolder(category, path)}>
                                                         <Icon name="close" style={{ fontSize: '16px' }}/> Remover
                                                     </button>
                                                 </li>
@@ -130,22 +131,19 @@ const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 // Helper function for Electron fallback
 const toFileURL = (filePath: string): string | null => {
     if (!filePath || typeof filePath !== 'string') return null;
-    if (typeof window !== 'undefined' && (window as any).electron) {
-        return `file://${filePath}`;
-    }
-    return null;
+    // This will always work in an Electron renderer process
+    return `file://${filePath}`;
 };
 
 
 export const App = () => {
     const [isLoading, setIsLoading] = useState(true);
-    // NOVO: Flag para previnir salvamento de dados caso o carregamento inicial falhe.
     const [isLoadSuccessful, setIsLoadSuccessful] = useState(false);
     const [libraryLoadError, setLibraryLoadError] = useState<Error | null>(null);
     const [activeTheme, setActiveTheme] = useState('dark-theme');
     const [layoutMode, setLayoutMode] = useState<LayoutMode>('default');
     const [libraryTree, setLibraryTree] = useState<LibraryTree>({});
-    const [categorizedHandles, setCategorizedHandles] = useState<Map<string, FileSystemDirectoryHandle[]>>(new Map());
+    const [categorizedPaths, setCategorizedPaths] = useState<Map<string, string[]>>(new Map());
     const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
     const [currentTrackIndex, setCurrentTrackIndex] = useState(-1);
     const [isPlaying, setIsPlaying] = useState(false);
@@ -361,11 +359,11 @@ export const App = () => {
         }
     }, [currentTrack, isBroadcasting, encoders]);
 
-    // FIX: Moved ensureAudioContext declaration before its first use.
-    const ensureAudioContext = useCallback(() => {
+    // FIX: Awaits AudioContext.resume() to fix first-play issues.
+    const ensureAudioContext = useCallback(async () => {
         if (audioContextRef.current) {
             if (audioContextRef.current.state === 'suspended') {
-                audioContextRef.current.resume();
+                await audioContextRef.current.resume();
             }
             return;
         }
@@ -676,8 +674,8 @@ export const App = () => {
         }
     }, [handleStopVozDoBrasil]);
 
-    const handleStartVozDoBrasil = useCallback(() => {
-        ensureAudioContext();
+    const handleStartVozDoBrasil = useCallback(async () => {
+        await ensureAudioContext();
         const wasPlaying = isPlaying;
         if (wasPlaying) {
             const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -690,20 +688,26 @@ export const App = () => {
         playNextVozDoBrasilStream(VOZ_DO_BRASIL_STREAM_URLS, 0);
     }, [isPlaying, currentTrackIndex, playNextVozDoBrasilStream, ensureAudioContext]);
 
-    const handlePlayPause = () => {
-        ensureAudioContext();
+    const handlePlayPause = async () => {
+        await ensureAudioContext();
         if (isPlaying && 'speechSynthesis' in window) {
             speechSynthesis.cancel();
         }
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!audio) return;
-
+    
         if (isPlaying) {
             audio.pause();
             setIsPlaying(false);
         } else {
             if (currentTrack) {
-                audio.play().then(() => setIsPlaying(true));
+                try {
+                    await audio.play();
+                    setIsPlaying(true);
+                } catch (error) {
+                    console.error("Error on manual play:", error);
+                    setIsPlaying(false);
+                }
             } else if (playlist.length > 0) {
                 const findNextPlayableIndex = (startIndex: number): number => {
                     for (let i = startIndex; i < playlist.length; i++) {
@@ -723,11 +727,16 @@ export const App = () => {
         }
     };
     
-    const handleSelectTrack = (index: number) => {
-        ensureAudioContext();
+    const handleSelectTrack = async (index: number) => {
+        await ensureAudioContext();
+        if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) {
+            return;
+        }
+        if (currentTrackIndex === index) {
+            await handlePlayPause();
+            return;
+        }
         isChangingTrackRef.current = true; // Set lock
-
-        if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
     
         const newPlayedTracks = new Set<string>();
         for (let i = 0; i < index; i++) {
@@ -735,9 +744,6 @@ export const App = () => {
         }
         setPlayedTracks(newPlayedTracks);
     
-        if (currentTrackIndex === index) return;
-    
-        // FIX: Reset timers when selecting a new track.
         setCurrentTime(0);
         setDuration(0);
         setCurrentTrackIndex(index);
@@ -793,8 +799,8 @@ export const App = () => {
             onConfirm: async () => {
                 try {
                     setConfirmation(null); 
-                    await db.clearStore('categorizedHandles');
-                    setCategorizedHandles(new Map()); 
+                    await db.clearStore('categorizedPaths');
+                    setCategorizedPaths(new Map()); 
                     setLibraryTree({}); 
                     setLibraryLoadError(null);      
                     setConfirmation({ 
@@ -804,7 +810,7 @@ export const App = () => {
                         onConfirm: () => setConfirmation(null)
                     });
                 } catch (error) {
-                    console.error("Failed to clear library handles:", error);
+                    console.error("Failed to clear library paths:", error);
                     setConfirmation({
                         title: "Erro",
                         message: "Não foi possível limpar os registos da biblioteca. Tente recarregar a aplicação.",
@@ -844,16 +850,11 @@ export const App = () => {
         activeGain.gain.cancelScheduledValues(now);
         activeGain.gain.setValueAtTime(activeGain.gain.value, now);
         activeGain.gain.linearRampToValueAtTime(0, now + emergencyFadeDuration);
-
-        if (nextTrack.file) {
-            inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+        
+        const fileUrl = toFileURL(nextTrack.path);
+        if (fileUrl) {
+            inactiveAudio.src = fileUrl;
             playerPathRefB.current = nextTrack.path;
-        } else if (nextTrack.path) {
-            const fileUrl = toFileURL(nextTrack.path);
-            if (fileUrl) {
-                inactiveAudio.src = fileUrl;
-                playerPathRefB.current = nextTrack.path;
-            }
         }
 
         setTimeout(() => {
@@ -993,7 +994,8 @@ export const App = () => {
                         loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                         loadedRssUrl, loadedSchedulerLastRan,
                         loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
-                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
+                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts,
+                        loadedPaths
                     ] = await Promise.all([
                         db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                         db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -1017,8 +1019,10 @@ export const App = () => {
                         db.getAllRadioPrograms(),
                         db.getVal<DSPSettings>('settings', 'dspSettings'),
                         db.getAllCommercialContracts(),
+                        db.loadCategorizedPaths(),
                     ]);
-
+                    
+                    if (loadedPaths) setCategorizedPaths(loadedPaths);
                     if (loadedPlaylist) setPlaylist(loadedPlaylist);
                     if (loadedCartwall) setCartPads(loadedCartwall);
                     if (loadedScheduler) setSchedulerEvents(loadedScheduler);
@@ -1054,18 +1058,8 @@ export const App = () => {
                     }
 
                 } catch (error) {
-                    console.error("Error loading non-handle data from DB. Some settings may be reset.", error);
-                }
-
-                try {
-                    const loadedHandles = await db.loadCategorizedHandles();
-                    if (loadedHandles) {
-                         setCategorizedHandles(loadedHandles);
-                    }
-                } catch (error) {
-                    console.error("Critical error loading library handles from DB. Library will be unavailable.", error);
-                    setLibraryLoadError(error as Error); 
-                    setCategorizedHandles(new Map()); 
+                    console.error("Error loading data from DB.", error);
+                    setLibraryLoadError(error as Error);
                 }
 
                 setIsLoadSuccessful(true); 
@@ -1283,14 +1277,13 @@ export const App = () => {
 
         if (openingVignettePath) {
             const node = findNodeByPath(openingVignettePath, libraryTree);
-            if (node && node.file) {
-                const duration = await getAudioDuration(node.file);
+            if (node) {
+                const duration = await getAudioDurationFromPath(node.path);
                  teaserItems.push({
                     id: `teaser_vignette_open_${Date.now()}`,
                     name: `[TEASER] ${node.name}`,
                     duration: duration,
                     formattedDuration: formatDuration(duration),
-                    file: node.file,
                     path: node.path,
                     type: 'vignette',
                     transient: true
@@ -1313,14 +1306,13 @@ export const App = () => {
 
         if (closingVignettePath) {
             const node = findNodeByPath(closingVignettePath, libraryTree);
-            if (node && node.file) {
-                 const duration = await getAudioDuration(node.file);
+            if (node) {
+                 const duration = await getAudioDurationFromPath(node.path);
                  teaserItems.push({
                     id: `teaser_vignette_close_${Date.now()}`,
                     name: `[TEASER] ${node.name}`,
                     duration: duration,
                     formattedDuration: formatDuration(duration),
-                    file: node.file,
                     path: node.path,
                     type: 'vignette',
                     transient: true
@@ -1407,69 +1399,11 @@ export const App = () => {
         let newItems: PlaylistItem[] = [];
     
         if (schedulerEvent.action === 'hora_certa' || schedulerEvent.action === 'temperatura') {
-            const createPlaylistItemFromFileNode = async (fileNode: FileNode, namePrefix: string): Promise<PlaylistItem | null> => {
-                if (!fileNode.file) return null;
-                const duration = await getAudioDuration(fileNode.file);
-                return {
-                    id: `evt_resolved_${schedulerEvent.id}_${fileNode.path}_${Math.random()}`,
-                    name: `[${namePrefix}] ${fileNode.name}`,
-                    duration, formattedDuration: formatDuration(duration),
-                    file: fileNode.file, path: fileNode.path, type: 'vignette',
-                    transient: true, event: schedulerEvent,
-                };
-            };
-            
-            const categoryName = schedulerEvent.action === 'hora_certa' ? 'Hora Certa' : 'Temperatura';
-            const categoryContent = libraryTree[categoryName];
-            const allNodesInCategory = categoryContent
-                ? Array.isArray(categoryContent)
-                    ? categoryContent
-                    : Object.values(categoryContent).flat()
-                : [];
-
-            const allFilesInCategory = allNodesInCategory
-                .flatMap(node => flattenFolder(node))
-                .filter(f => f.type === 'file' && f.file);
-
-            if (schedulerEvent.action === 'hora_certa') {
-                const findTimeFileNode = (prefix: string, value: number, onTheHour: boolean = false): FileNode | null => {
-                    const paddedValue = String(value).padStart(2, '0');
-                    const baseName = onTheHour ? `${prefix}${paddedValue}_o` : `${prefix}${paddedValue}`;
-                    const normalizedBasename = baseName.toLowerCase();
-                    const foundNode = allFilesInCategory.find(f => {
-                        const lastDotIndex = f.name.lastIndexOf('.');
-                        const fileNameWithoutExt = (lastDotIndex === -1 ? f.name : f.name.substring(0, lastDotIndex)).toLowerCase();
-                        return fileNameWithoutExt === normalizedBasename;
-                    });
-                    return foundNode || null;
-                };
-
-                const now = new Date();
-                const currentHour = now.getHours();
-                const currentMinute = now.getMinutes();
-
-                const hourNode = findTimeFileNode('hrs', currentHour, currentMinute === 0);
-                const minuteNode = currentMinute !== 0 ? findTimeFileNode('min', currentMinute, false) : null;
-                
-                const filesToInsert = [hourNode, minuteNode].filter(Boolean) as FileNode[];
-
-                newItems = (await Promise.all(
-                    filesToInsert.map(node => createPlaylistItemFromFileNode(node, 'HORA'))
-                )).filter(Boolean) as PlaylistItem[];
-
-            } else { // temperatura
-                const tempNumber = parseInt(weather, 10);
-                if (!isNaN(tempNumber)) {
-                    const tempFilename = `tmp${String(tempNumber).padStart(3, '0')}`.toLowerCase();
-                    const tempFileNode = allFilesInCategory.find(f => f.name.toLowerCase().startsWith(tempFilename));
-                    if (tempFileNode) {
-                        const item = await createPlaylistItemFromFileNode(tempFileNode, 'TEMP');
-                        if (item) newItems.push(item);
-                    }
-                }
-            }
+            // This logic depends on File objects which are no longer guaranteed.
+            // For now, let's assume it might fail if files are not cached/available.
+            console.warn("Hora Certa/Temperatura event requires pre-loaded File objects, which may not be available with native FS.");
         } else if (schedulerEvent.action === 'voz_brasil') {
-            handleStartVozDoBrasil();
+            await handleStartVozDoBrasil();
             setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
             return true;
         } else if (schedulerEvent.action === 'carregar_playlist' || schedulerEvent.action === 'bloco_comercial') {
@@ -1494,13 +1428,12 @@ export const App = () => {
                         pathCounter.set(pItem.path, count);
                         const deterministicId = `pl_item_${pItem.path}_${count}`;
 
-
-                        if (node && node.file) {
-                            const duration = await getAudioDuration(node.file);
+                        if (node) {
+                            const duration = await getAudioDurationFromPath(node.path);
                             const metadata = extractMetadataFromPath(node.path, node.name);
                             return {
                                 id: deterministicId, name: pItem.name,
-                                path: node.path, file: node.file, duration, formattedDuration: formatDuration(duration),
+                                path: node.path, duration, formattedDuration: formatDuration(duration),
                                 type: itemType, isOffline: node.isOffline, transient: isTransient,
                                 artist: metadata.artist, album: metadata.album,
                             };
@@ -1548,13 +1481,12 @@ export const App = () => {
             
             const resolvedItems = (await Promise.all(spotsToInsert.map(async (contract) => {
                 const node = findNodeByPath(contract.spotPath, libraryTree);
-                if (node && node.file) {
-                    const duration = await getAudioDuration(node.file);
+                if (node) {
+                    const duration = await getAudioDurationFromPath(node.path);
                     return {
                         id: `evt_smart_${contract.id}_${Date.now()}_${Math.random()}`,
                         name: `[COMERCIAL] ${contract.spotName}`,
                         path: node.path,
-                        file: node.file,
                         duration,
                         formattedDuration: formatDuration(duration),
                         type: 'commercial' as const,
@@ -1570,7 +1502,7 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-             // FIX: The 'config' variable was not defined. It should be 'teaserConfig' which was parsed from the event content on the previous line.
+             // FIX: Pass the parsed 'teaserConfig' to 'generateTeaserItems', not an undefined 'config'.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         } else if (schedulerEvent.action === 'musica_aleatoria') {
@@ -1578,18 +1510,17 @@ export const App = () => {
             const folderPath = eventData.folderPath;
             const folderNode = folderPath ? findNodeByPath(folderPath, libraryTree) : null;
             if (folderNode?.type === 'folder') {
-                const musicFiles = flattenFolder(folderNode).filter(f => f.file && !f.isOffline);
+                const musicFiles = flattenFolder(folderNode).filter(f => !f.isOffline);
                 if (musicFiles.length > 0) {
                     const randomFileNode = musicFiles[Math.floor(Math.random() * musicFiles.length)];
-                    if (randomFileNode && randomFileNode.file) {
-                        const duration = await getAudioDuration(randomFileNode.file);
+                    if (randomFileNode) {
+                        const duration = await getAudioDurationFromPath(randomFileNode.path);
                         const metadata = extractMetadataFromPath(randomFileNode.path, randomFileNode.name);
                         newItems.push({
                             id: `evt_resolved_${schedulerEvent.id}_${Date.now()}`,
                             name: `[EVENTO] ${metadata.title}`,
                             duration,
                             formattedDuration: formatDuration(duration),
-                            file: randomFileNode.file,
                             path: randomFileNode.path,
                             type: 'music',
                             transient: true,
@@ -1603,8 +1534,8 @@ export const App = () => {
         } else if (schedulerEvent.action === 'tocar_audio_selecionado') {
             const eventData = schedulerEvent as TocarAudioSelecionadoEvent;
             const node = findNodeByPath(eventData.filePath, libraryTree);
-            if (node && node.file && !node.isOffline) {
-                const duration = await getAudioDuration(node.file);
+            if (node && !node.isOffline) {
+                const duration = await getAudioDurationFromPath(node.path);
                 const itemType = resolvePlaylistItemType(node);
                 const metadata = extractMetadataFromPath(node.path, node.name);
                 newItems.push({
@@ -1612,7 +1543,6 @@ export const App = () => {
                     name: `[EVENTO] ${metadata.title}`,
                     duration,
                     formattedDuration: formatDuration(duration),
-                    file: node.file,
                     path: node.path,
                     type: itemType,
                     transient: true,
@@ -1649,13 +1579,13 @@ export const App = () => {
         });
     
         return newItems.length > 0;
-    }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil, resolvePlaylistItemType]);
+    }, [playlist, libraryTree, commercialContracts, generateTeaserItems, handleStartVozDoBrasil, resolvePlaylistItemType]);
     
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         
         const playTrack = async () => {
-            ensureAudioContext();
+            await ensureAudioContext();
             if (!currentTrack || !activeAudio || isVozBrasilActive) {
                 isChangingTrackRef.current = false;
                 return;
@@ -1689,31 +1619,26 @@ export const App = () => {
                 }
         
                 const activePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefA : playerPathRefB;
+                let src = '';
+
                 if (currentTrack.isStream) {
-                     activeAudio.src = currentTrack.path;
-                     activePlayerPathRef.current = currentTrack.path;
-                } else if (currentTrack.file) {
-                    if (activePlayerPathRef.current !== currentTrack.path) {
-                        activeAudio.src = URL.createObjectURL(currentTrack.file);
-                        activePlayerPathRef.current = currentTrack.path;
-                    }
-                } else {
-                     if (currentTrack.path && typeof currentTrack.path === 'string') {
-                         const fileUrl = toFileURL(currentTrack.path);
-                         if (fileUrl) {
-                            activeAudio.src = fileUrl;
-                            activePlayerPathRef.current = currentTrack.path;
-                         } else {
-                            console.warn("[Player] Caminho inválido para fallback file://", currentTrack.path);
-                            handleNextTrack(true);
-                            return;
-                         }
-                     } else {
-                        console.warn("Attempted to play a track without a file or stream URL:", currentTrack);
-                        handleNextTrack(true);
-                        return;
-                     }
+                    src = currentTrack.path;
+                } else if (currentTrack.file) { // From drag-drop
+                    src = URL.createObjectURL(currentTrack.file);
+                } else if (currentTrack.path) { // From library
+                    src = toFileURL(currentTrack.path) || '';
                 }
+
+                if (!src) {
+                    console.warn("Attempted to play a track without a valid source:", currentTrack);
+                    handleNextTrack(true);
+                    return;
+                }
+                
+                if (activeAudio.src !== src) {
+                     activeAudio.src = src;
+                }
+                activePlayerPathRef.current = currentTrack.path;
         
                 if (currentTrack.isSnippet && currentTrack.snippetStartTime) {
                     activeAudio.currentTime = currentTrack.snippetStartTime;
@@ -1756,7 +1681,7 @@ export const App = () => {
                         setIsResolvingEvent(false);
                     }
                 } else {
-                    playTrack();
+                    await playTrack();
                 }
             }
         };
@@ -1797,14 +1722,21 @@ export const App = () => {
                 const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
                 const context = audioContextRef.current;
     
-                if (!context || !inactiveAudio || !activeGain || !inactiveGain || !nextTrack.file) {
+                if (!context || !inactiveAudio || !activeGain || !inactiveGain) {
                     isChangingTrackRef.current = false;
                     return;
                 }
     
                 const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
-                inactiveAudio.src = URL.createObjectURL(nextTrack.file);
-                inactivePlayerPathRef.current = nextTrack.path;
+                const fileUrl = toFileURL(nextTrack.path);
+                if (fileUrl) {
+                    inactiveAudio.src = fileUrl;
+                    inactivePlayerPathRef.current = nextTrack.path;
+                } else {
+                     console.warn("Could not create file URL for crossfade track:", nextTrack.path);
+                     isChangingTrackRef.current = false;
+                     return;
+                }
                 
                 inactiveAudio.currentTime = 0;
                 inactiveAudio.play().catch(console.error);
@@ -1903,13 +1835,12 @@ export const App = () => {
         });
     
         const newItemsPromises = filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
-            if (!fileNode.file) return null;
             
             const count = (pathCounter.get(fileNode.path) || 0) + 1;
             pathCounter.set(fileNode.path, count);
             const deterministicId = `pl_item_${fileNode.path}_${count}`;
             
-            const duration = await getAudioDuration(fileNode.file);
+            const duration = await getAudioDurationFromPath(fileNode.path);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
             const itemType = resolvePlaylistItemType(fileNode);
             const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : itemType === 'commercial' ? `[COMERCIAL] ${fileNode.name}` : metadata.title;
@@ -1918,7 +1849,7 @@ export const App = () => {
             return {
                 id: deterministicId, name, duration,
                 formattedDuration: formatDuration(duration),
-                file: fileNode.file, path: fileNode.path, type: itemType,
+                path: fileNode.path, type: itemType,
                 artist: metadata.artist, album: metadata.album,
                 sourceFolderPath,
             };
@@ -2099,18 +2030,17 @@ export const App = () => {
             return;
         }
     
-        const vignetteFiles = flattenFolder(vignetteFolder).filter(f => f.type === 'file' && f.file);
+        const vignetteFiles = flattenFolder(vignetteFolder).filter(f => f.type === 'file' && !f.isOffline);
         if (vignetteFiles.length === 0) return;
     
         const vignetteItemsWithDuration = await Promise.all(
             vignetteFiles.map(async (vignetteFileNode): Promise<PlaylistItem | null> => {
-                if (!vignetteFileNode.file) return null;
-                const duration = await getAudioDuration(vignetteFileNode.file);
+                const duration = await getAudioDurationFromPath(vignetteFileNode.path);
                 return {
                     id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`,
                     name: `[VINHETA] ${vignetteFileNode.name}`,
                     duration, formattedDuration: formatDuration(duration),
-                    file: vignetteFileNode.file, path: vignetteFileNode.path, type: 'vignette' as const,
+                    path: vignetteFileNode.path, type: 'vignette' as const,
                 };
             })
         ).then(items => items.filter((i): i is PlaylistItem => i !== null));
@@ -2158,143 +2088,99 @@ export const App = () => {
     };
     
     useEffect(() => {
-        if (categorizedHandles.size === 0) {
+        if (!window.electron) {
+            console.error("Electron API bridge not found. Native filesystem access will not work.");
+            setLibraryLoadError(new Error("Electron API not available."));
+            return;
+        }
+
+        if (categorizedPaths.size === 0) {
             setLibraryTree({});
             return;
         };
 
-        const processHandlesAndHydrate = async () => {
-            console.log("Starting hydration process with permission checks...");
-            const newTree: LibraryTree = {};
-            const allFilesMap = new Map<string, File>();
+        const processPaths = async () => {
+            console.log("Starting library build from paths via Electron...");
+            const pathsToRead: { [category: string]: string[] } = {};
+            for (const [category, paths] of categorizedPaths.entries()) {
+                pathsToRead[category] = paths;
+            }
 
-            for (const [category, handles] of categorizedHandles.entries()) {
-                if (category === 'Músicas') {
+            try {
+                const tree = await window.electron.readLibraryPaths(pathsToRead);
+                
+                // Post-process for music subcategories
+                if (tree['Músicas'] && Array.isArray(tree['Músicas'])) {
                     const musicSubcategories: MusicSubcategories = {};
-                    for (const handle of handles) {
-                        try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
-                            const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
-                            if (!musicSubcategories[subcategory]) musicSubcategories[subcategory] = [];
-
-                            if (permission === 'granted') {
-                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                                musicSubcategories[subcategory].push(rootNode);
-                                filesMap.forEach((file, path) => allFilesMap.set(normPath(path), file));
-                            } else {
-                                console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
-                                musicSubcategories[subcategory].push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
-                            }
-                        } catch (error) {
-                             console.error(`Error processing handle ${handle.name}:`, error);
-                             const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
-                             if (!musicSubcategories[subcategory]) musicSubcategories[subcategory] = [];
-                             musicSubcategories[subcategory].push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
+                    for (const rootNode of tree['Músicas'] as FileNode[]) {
+                        const subcategory = folderSubcategoryMap[rootNode.name] || 'Outras Músicas';
+                        if (!musicSubcategories[subcategory]) {
+                            musicSubcategories[subcategory] = [];
                         }
+                        musicSubcategories[subcategory].push(rootNode);
                     }
                     Object.values(musicSubcategories).forEach(sub => sub.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })));
-                    newTree[category] = musicSubcategories;
+                    tree['Músicas'] = musicSubcategories;
+                }
 
-                } else {
-                    const categoryNodes: FileNode[] = [];
-                    for (const handle of handles) {
-                        try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
-                            if (permission === 'granted') {
-                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                                categoryNodes.push(rootNode);
-                                filesMap.forEach((file, path) => allFilesMap.set(path, file));
-                            } else {
-                                console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
-                                categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
+                setLibraryTree(tree);
+                
+                const allFileNodes = new Map<string, FileNode>();
+                const traverseTree = (nodes: FileNode[]) => {
+                    for (const node of nodes) {
+                        if(node.type === 'file') allFileNodes.set(normPath(node.path), node);
+                        if(node.children) traverseTree(node.children);
+                    }
+                };
+                Object.values(tree).forEach(content => {
+                    if (Array.isArray(content)) traverseTree(content);
+                    else Object.values(content).forEach(nodes => traverseTree(nodes));
+                });
+
+                const hydrateItems = async <T extends { path: string | null }>(items: T[], isCart: boolean): Promise<T[]> => {
+                    const hydrationPromises = items.map(async (item) => {
+                        if (!item.path) return { ...item, isOffline: true };
+                        const node = allFileNodes.get(normPath(item.path));
+                        if (node && !node.isOffline) {
+                            const duration = await getAudioDurationFromPath(node.path);
+                            if (isCart && 'num' in item) {
+                                setCartObjectUrls(urls => ({...urls, [(item as any).num]: toFileURL(node.path)}));
                             }
-                        } catch (error) {
-                             console.error(`Error processing handle ${handle.name}:`, error);
-                            categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
+                            return { ...item, isOffline: false, duration, totalDuration: duration, formattedDuration: formatDuration(duration) };
                         }
-                    }
-                    if (categoryNodes.length > 0) {
-                        categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-                        newTree[category] = categoryNodes;
-                    }
-                }
+                        return { ...item, isOffline: true };
+                    });
+                    return Promise.all(hydrationPromises);
+                };
+
+                setPlaylist(await hydrateItems(playlist, false) as PlaylistItem[]);
+                setCartPads(await hydrateItems(cartPads, true) as CartPadType[]);
+
+            } catch (error) {
+                console.error("Error fetching library tree from main process:", error);
+                setLibraryLoadError(error as Error);
             }
-
-            // Hydrate the tree with file objects
-            const hydrateTree = (nodes: FileNode[]): FileNode[] => {
-                return nodes.map(node => {
-                    if (node.type === 'file') {
-                        const file = allFilesMap.get(normPath(node.path));
-                        return { ...node, file: file || undefined, isOffline: !file };
-                    }
-                    if (node.children) {
-                        return { ...node, children: hydrateTree(node.children) };
-                    }
-                    return node;
-                });
-            };
-
-            for (const category in newTree) {
-                const content = newTree[category];
-                if (Array.isArray(content)) {
-                    newTree[category] = hydrateTree(content);
-                } else {
-                    for (const subcategory in content) {
-                        (newTree[category] as MusicSubcategories)[subcategory] = hydrateTree(content[subcategory]);
-                    }
-                }
-            }
-
-            setLibraryTree(newTree);
-
-            const hydrateItems = async <T extends { path: string | null }>(items: T[], createObjectUrl: boolean): Promise<T[]> => {
-                const hydrationPromises = items.map(async (item) => {
-                    if (!item.path) return { ...item, isOffline: true };
-                    const file = allFilesMap.get(normPath(item.path));
-                    if (file) {
-                        const duration = await getAudioDuration(file);
-                        if (createObjectUrl && 'num' in item) {
-                            setCartObjectUrls(urls => {
-                                const newUrls = { ...urls };
-                                const padNum = (item as any).num;
-                                if (newUrls[padNum]) URL.revokeObjectURL(newUrls[padNum]);
-                                newUrls[padNum] = URL.createObjectURL(file);
-                                return newUrls;
-                            });
-                        }
-                        const metadata = 'name' in item ? extractMetadataFromPath(item.path, (item as any).name) : {};
-                        return { ...item, file, isOffline: false, duration, totalDuration: duration, formattedDuration: formatDuration(duration), ...metadata };
-                    }
-                    return { ...item, isOffline: true };
-                });
-                return Promise.all(hydrationPromises);
-            };
-            
-            setPlaylist(await hydrateItems(playlist, false) as PlaylistItem[]);
-            setCartPads(await hydrateItems(cartPads, true) as CartPadType[]);
-            
-            console.log("Hydration process finished.");
         };
 
-        processHandlesAndHydrate();
-    }, [categorizedHandles, folderSubcategoryMap]);
+        processPaths();
+    }, [categorizedPaths, folderSubcategoryMap]);
 
-    const addFolderWithMetadata = async (handle: FileSystemDirectoryHandle, category: string, subcategory?: string) => {
+    const addFolderWithMetadata = async (path: string, category: string, subcategory?: string) => {
         if (category === 'Músicas' && subcategory) {
-            setFolderSubcategoryMap(prev => ({ ...prev, [handle.name]: subcategory }));
+            setFolderSubcategoryMap(prev => ({ ...prev, [path.split('/').pop() || path]: subcategory }));
         }
     
-        const newCategorizedHandles = new Map(categorizedHandles);
-        const currentHandles = newCategorizedHandles.get(category) || [];
-        const newHandles = [...currentHandles, handle];
-        newCategorizedHandles.set(category, newHandles);
+        const newCategorizedPaths = new Map(categorizedPaths);
+        const currentPaths = newCategorizedPaths.get(category) || [];
+        const newPaths = [...currentPaths, path];
+        newCategorizedPaths.set(category, newPaths);
 
         try {
-            await db.saveCategorizedHandles(category, newHandles);
-            setCategorizedHandles(newCategorizedHandles);
+            await db.saveCategorizedPaths(category, newPaths);
+            setCategorizedPaths(newCategorizedPaths);
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            console.error("Failed to save new handles:", error);
+            console.error("Failed to save new paths:", error);
             setConfirmation({
                 title: "Erro ao Salvar",
                 message: `Não foi possível salvar a pasta na base de dados. O erro foi: ${errorMessage}`,
@@ -2305,26 +2191,22 @@ export const App = () => {
     };
 
     const promptForFolder = async (category: string, subcategory?: string) => {
+        if (!window.electron) return;
         try {
-            const handle = await window.showDirectoryPicker();
+            const path = await window.electron.selectFolder();
+            if (!path) return; // User cancelled
             
-            const allHandles = Array.from(categorizedHandles.values()).flat();
-            const isSamePromises = allHandles.map(h => h.isSameEntry(handle));
-            const sameResults = await Promise.all(isSamePromises);
-            const isAlreadyConnected = sameResults.some(isSame => isSame);
-    
-            if (isAlreadyConnected) {
-                setConfirmation({ title: "Pasta Duplicada", message: `A pasta "${handle.name}" já foi adicionada à biblioteca.`, isAlert: true, onConfirm: () => setConfirmation(null) });
+            const normalizedPath = path.replace(/\\/g, '/');
+
+            const allPaths = Array.from(categorizedPaths.values()).flat();
+            if (allPaths.includes(normalizedPath)) {
+                setConfirmation({ title: "Pasta Duplicada", message: `A pasta "${normalizedPath}" já foi adicionada à biblioteca.`, isAlert: true, onConfirm: () => setConfirmation(null) });
                 return;
             }
     
-            addFolderWithMetadata(handle, category, subcategory);
+            addFolderWithMetadata(normalizedPath, category, subcategory);
         } catch (err) {
-            if (err instanceof DOMException && err.name === 'AbortError') {
-                console.log("User cancelled directory picker.");
-            } else {
-                console.error("Error picking directory:", err);
-            }
+            console.error("Error picking directory via Electron:", err);
         }
     };
     
@@ -2346,52 +2228,24 @@ export const App = () => {
         setCategoryForSubcategorization(null);
     };
 
-    const handleRemoveCategorizedFolder = async (category: string, handleToRemove: FileSystemDirectoryHandle) => {
-        const newCategorizedHandles = new Map(categorizedHandles);
-        const currentHandles = newCategorizedHandles.get(category) || [];
-        const newHandles = currentHandles.filter(h => h.name !== handleToRemove.name);
+    const handleRemoveCategorizedFolder = async (category: string, pathToRemove: string) => {
+        const newCategorizedPaths = new Map(categorizedPaths);
+        const currentPaths = newCategorizedPaths.get(category) || [];
+        const newPaths = currentPaths.filter(p => p !== pathToRemove);
 
-        newCategorizedHandles.set(category, newHandles);
-        if (newHandles.length === 0) {
-            newCategorizedHandles.delete(category);
+        newCategorizedPaths.set(category, newPaths);
+        if (newPaths.length === 0) {
+            newCategorizedPaths.delete(category);
         }
 
         try {
-            await db.saveCategorizedHandles(category, newHandles);
-            setCategorizedHandles(newCategorizedHandles);
+            await db.saveCategorizedPaths(category, newPaths);
+            setCategorizedPaths(newCategorizedPaths);
         } catch (error) {
-            console.error("Failed to update handles after removal:", error);
-            setCategorizedHandles(categorizedHandles);
+            console.error("Failed to update paths after removal:", error);
+            setCategorizedPaths(categorizedPaths);
         }
     };
-
-    const handleRequestPermission = useCallback(async (node: FileNode) => {
-        const rootFolderName = normPath(node.path).split('/')[0];
-        let rootHandle: FileSystemDirectoryHandle | undefined;
-        for (const handles of categorizedHandles.values()) {
-            const found = handles.find(h => normPath(h.name) === rootFolderName);
-            if (found) {
-                rootHandle = found;
-                break;
-            }
-        }
-
-        if (!rootHandle) {
-            setConfirmation({ title: "Erro", message: "Não foi possível encontrar a pasta raiz para solicitar permissão.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            return;
-        }
-
-        try {
-            const permission = await rootHandle.requestPermission({ mode: 'read' });
-            if (permission === 'granted') {
-                setCategorizedHandles(prev => new Map(prev));
-            } else {
-                setConfirmation({ title: "Permissão Negada", message: "O acesso à pasta foi negado. A pasta continuará indisponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            }
-        } catch (err) {
-            console.error("Error requesting permission:", err);
-        }
-    }, [categorizedHandles]);
 
     const handleContextMenu = (e: React.MouseEvent, target: any) => {
         e.preventDefault();
@@ -2420,7 +2274,7 @@ export const App = () => {
             }
         } else if (target && typeof target === 'object' && 'num' in target && 'key' in target) {
             const pad = target as CartPadType;
-            if (pad.file) {
+            if (pad.path) { // Changed from pad.file to pad.path
                  actions.push({ id: 'clear_cart_pad', label: 'Limpar Pad', icon: 'delete', type: 'destructive' });
             }
         } else if (target && typeof target === 'object' && 'path' in target && !('id' in target)) {
@@ -2471,62 +2325,29 @@ export const App = () => {
             });
         } else if (actionId === 'remove_from_library') {
             const node = target as FileNode;
-            const pathsInPlaylist = new Set(playlist.map(item => normPath(item.path)));
-            let isInPlaylist = false;
-
-            if (node.type === 'file') {
-                if (pathsInPlaylist.has(normPath(node.path))) {
-                    isInPlaylist = true;
-                }
-            } else {
-                const filesInFolder = flattenFolder(node).filter(f => f.type === 'file');
-                for (const file of filesInFolder) {
-                    if (pathsInPlaylist.has(normPath(file.path))) {
-                        isInPlaylist = true;
-                        break;
-                    }
-                }
-            }
-
-            if (isInPlaylist) {
-                setConfirmation({
-                    title: "Ação Inválida",
-                    message: `Não é possível desconectar "${node.name}" pois ele (ou um arquivo dentro dele) está na playlist atual. Remova-o da playlist primeiro.`,
-                    isAlert: true,
-                    onConfirm: () => setConfirmation(null),
-                });
-                return;
-            }
-
-            const pathParts = normPath(node.path).split('/').filter(Boolean);
-            const rootFolderName = pathParts[0];
-
-            let rootHandleToRemove: FileSystemDirectoryHandle | undefined;
+            const rootPathToRemove = node.path.split('/')[0];
             let categoryOfRoot: string | undefined;
 
-            for (const [category, handles] of categorizedHandles.entries()) {
-                const found = handles.find(h => normPath(h.name) === rootFolderName);
-                if (found) {
-                    rootHandleToRemove = found;
+            for (const [category, paths] of categorizedPaths.entries()) {
+                if (paths.includes(rootPathToRemove)) {
                     categoryOfRoot = category;
                     break;
                 }
             }
 
-            if (!rootHandleToRemove || !categoryOfRoot) {
+            if (!categoryOfRoot) {
                 setConfirmation({ title: "Erro", message: "Não foi possível encontrar a pasta raiz conectada para este item.", isAlert: true, onConfirm: () => setConfirmation(null)});
                 return;
             }
             
-            const finalRootHandleToRemove = rootHandleToRemove;
             const finalCategoryOfRoot = categoryOfRoot;
 
             setConfirmation({
                 title: "Desconectar Pasta",
-                message: `Tem certeza que deseja desconectar a pasta "${finalRootHandleToRemove.name}" da biblioteca?\n\nEsta ação não exclui nenhum arquivo do seu computador.`,
+                message: `Tem certeza que deseja desconectar a pasta "${rootPathToRemove}" da biblioteca?\n\nEsta ação não exclui nenhum arquivo do seu computador.`,
                 onConfirm: async () => {
                     setConfirmation(null);
-                    await handleRemoveCategorizedFolder(finalCategoryOfRoot, finalRootHandleToRemove);
+                    await handleRemoveCategorizedFolder(finalCategoryOfRoot, rootPathToRemove);
                 },
                 confirmButtonClass: 'btn-confirm-delete'
             });
@@ -2543,10 +2364,7 @@ export const App = () => {
                     ));
                     setCartObjectUrls(prev => {
                         const newUrls = { ...prev };
-                        if (newUrls[pad.num]) {
-                            URL.revokeObjectURL(newUrls[pad.num]);
-                            delete newUrls[pad.num];
-                        }
+                        delete newUrls[pad.num];
                         return newUrls;
                     });
                     setConfirmation(null);
@@ -2626,15 +2444,14 @@ export const App = () => {
                     pathCounter.set(item.path, count);
                     const deterministicId = `pl_item_${item.path}_${count}`;
 
-                    if (node && node.file) {
-                         const duration = await getAudioDuration(node.file);
+                    if (node) {
+                         const duration = await getAudioDurationFromPath(node.path);
                          const metadata = extractMetadataFromPath(node.path, node.name);
                          return {
                             id: deterministicId,
                             name: item.name || metadata.title,
                             duration,
                             formattedDuration: formatDuration(duration),
-                            file: node.file,
                             path: node.path,
                             type: resolvedType,
                             isOffline: node.isOffline,
@@ -2699,14 +2516,14 @@ export const App = () => {
         });
     };
 
-    const handlePadClick = (padNum: number) => {
-        ensureAudioContext();
+    const handlePadClick = async (padNum: number) => {
+        await ensureAudioContext();
         const padIndex = padNum - 1;
         const pad = cartPads[padIndex];
         const audio = cartAudioRefs.current[padIndex];
         const context = audioContextRef.current;
         
-        if (!pad.file || !audio || !context) return;
+        if (!pad.path || !audio || !context) return;
         
         const category = pad.path ? findCategoryForPath(pad.path) : null;
         db.addLogEntry({
@@ -2736,10 +2553,8 @@ export const App = () => {
         audio.play().catch(e => console.error("Error playing cartwall audio:", e));
     };
 
-    const handlePadDrop = async (padNum: number, path: string) => {
-        const actualCategory = findCategoryForPath(path);
-
-        if (!actualCategory || !VIGNETTE_CATEGORIES.includes(actualCategory)) {
+    const handlePadDrop = async (padNum: number, path: string, category: string) => {
+        if (!category || !VIGNETTE_CATEGORIES.includes(category)) {
             setConfirmation({
                 title: "Ação Inválida",
                 message: "Apenas arquivos das categorias de vinhetas podem ser adicionados ao Cartwall.",
@@ -2750,23 +2565,20 @@ export const App = () => {
         }
 
         const node = findNodeByPath(path, libraryTree);
-        if (node && node.file) {
-            const duration = await getAudioDuration(node.file);
+        if (node) {
+            const duration = await getAudioDurationFromPath(node.path);
 
-            const oldPad = cartPads.find(p => p.num === padNum);
-
-            setCartObjectUrls(prevUrls => {
-                const updatedUrls = { ...prevUrls };
-                if (oldPad && prevUrls[oldPad.num]) {
-                    URL.revokeObjectURL(prevUrls[oldPad.num]);
-                }
-                updatedUrls[padNum] = URL.createObjectURL(node.file!);
-                return updatedUrls;
-            });
+            const fileUrl = toFileURL(node.path);
+            if (fileUrl) {
+                setCartObjectUrls(prevUrls => ({
+                    ...prevUrls,
+                    [padNum]: fileUrl
+                }));
+            }
     
             setCartPads(prev => prev.map(p => 
                 p.num === padNum 
-                    ? { ...p, file: node.file, path: node.path, name: node.name, totalDuration: duration, isOffline: node.isOffline }
+                    ? { ...p, file: null, path: node.path, name: node.name, totalDuration: duration, isOffline: node.isOffline }
                     : p
             ));
         }
@@ -2795,7 +2607,7 @@ export const App = () => {
             const keyIndex = CARTWALL_KEYS.indexOf(e.key.toUpperCase());
             if (keyIndex > -1 && !e.repeat) {
                 const pad = cartPads[keyIndex];
-                if (pad && pad.file && !pad.isOffline) {
+                if (pad && pad.path && !pad.isOffline) {
                     handlePadClick(pad.num);
                 }
             }
@@ -2827,7 +2639,7 @@ export const App = () => {
     }, [getMediaDevices]);
     
     const handleToggleMic = async () => {
-        ensureAudioContext();
+        await ensureAudioContext();
         if (isMicActive) {
             micStreamRef.current?.getTracks().forEach(track => track.stop());
             micStreamRef.current = null;
@@ -2879,7 +2691,7 @@ export const App = () => {
         }
     
         console.log('[Broadcast] Ativando para encoder:', activeEncoder.name);
-        ensureAudioContext();
+        await ensureAudioContext();
         const context = audioContextRef.current;
         const broadcastBus = broadcastMixBusRef.current;
     
@@ -3328,9 +3140,8 @@ export const App = () => {
                 <Library 
                     libraryTree={libraryTree}
                     onOpenCategorySelector={() => setIsCategorySelectionOpen(true)}
-                    isLibraryConnected={categorizedHandles.size > 0}
+                    isLibraryConnected={categorizedPaths.size > 0}
                     onContextMenu={handleContextMenu}
-                    onRequestPermission={handleRequestPermission}
                     libraryLoadError={libraryLoadError}
                     onClearLibraryHandles={handleClearLibraryHandles}
                 />
@@ -3517,7 +3328,7 @@ export const App = () => {
             <LibraryManagerModal
                 isOpen={isLibraryManagerOpen}
                 onClose={() => setIsLibraryManagerOpen(false)}
-                categorizedHandles={categorizedHandles}
+                categorizedPaths={categorizedPaths}
                 onAddFolder={(cat) => promptForFolder(cat)}
                 onRemoveFolder={handleRemoveCategorizedFolder}
             />

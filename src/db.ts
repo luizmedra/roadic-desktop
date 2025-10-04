@@ -3,7 +3,7 @@ import { IDBPDatabase, openDB, deleteDB } from 'idb';
 import { PlaybackLogEntry, AILogEntry, RadioProgram, CommercialContract } from './types';
 
 const DB_NAME = 'roadic-db';
-const DB_VERSION = 11;
+const DB_VERSION = 12;
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -12,14 +12,13 @@ export const initDB = (): Promise<IDBPDatabase> => {
     dbPromise = openDB(DB_NAME, DB_VERSION, {
         upgrade(db, oldVersion) {
             console.log(`Upgrading database from version ${oldVersion} to ${DB_VERSION}`);
-            // The upgrade logic handles the creation of stores if they don't exist.
+
             const storesToCreate: { name: string, options?: IDBObjectStoreParameters, indexes?: { name: string, keyPath: string }[] }[] = [
                 { name: 'library' },
                 { name: 'playlist' },
                 { name: 'cartwall' },
                 { name: 'scheduler' },
                 { name: 'settings' },
-                { name: 'categorizedHandles' },
                 { name: 'playback_log', options: { keyPath: 'id' }, indexes: [{ name: 'timestamp', keyPath: 'timestamp' }] },
                 { name: 'radio_programs', options: { keyPath: 'id' } },
                 { name: 'ai_logs', options: { keyPath: 'id' }, indexes: [{ name: 'timestamp', keyPath: 'timestamp' }] },
@@ -37,9 +36,14 @@ export const initDB = (): Promise<IDBPDatabase> => {
                 }
             });
 
-            // Specific migration logic for older versions if necessary
-            if (oldVersion < 2 && db.objectStoreNames.contains('fileSystemHandles')) {
-                db.deleteObjectStore('fileSystemHandles');
+            // Migration from FileSystemDirectoryHandle to native paths
+            if (oldVersion < 12) {
+                if (db.objectStoreNames.contains('categorizedHandles')) {
+                    db.deleteObjectStore('categorizedHandles');
+                }
+                if (!db.objectStoreNames.contains('categorizedPaths')) {
+                    db.createObjectStore('categorizedPaths');
+                }
             }
         },
     });
@@ -62,19 +66,19 @@ async function dbOperation<T>(
 }
 
 
-// FIX: The 'put' operation returns the key, but the function is typed to return void.
-// Awaiting the operation and not returning a value fixes the type mismatch.
 export const setVal = <T>(storeName: string, key: string, val: T): Promise<void> => 
     dbOperation(async db => { await db.put(storeName, val, key); }, `Failed to set value in ${storeName}`);
 
+// FIX: Pass the generic type to the idb `get` method to ensure type safety.
 export const getVal = <T>(storeName: string, key: string): Promise<T | undefined> =>
-    dbOperation(db => db.get(storeName, key) as Promise<T | undefined>, `Failed to get value from ${storeName}`);
+    dbOperation(db => db.get<T>(storeName, key), `Failed to get value from ${storeName}`);
 
 export const deleteVal = (storeName: string, key: string): Promise<void> =>
     dbOperation(db => db.delete(storeName, key), `Failed to delete value from ${storeName}`);
 
+// FIX: Pass the generic type to the idb `getAll` method to ensure type safety.
 export const getAllVals = <T>(storeName: string): Promise<T[]> =>
-    dbOperation(db => db.getAll(storeName), `Failed to get all values from ${storeName}`);
+    dbOperation(db => db.getAll<T>(storeName), `Failed to get all values from ${storeName}`);
 
 export const getAllKeys = (storeName: string): Promise<IDBValidKey[]> =>
     dbOperation(db => db.getAllKeys(storeName), `Failed to get all keys from ${storeName}`);
@@ -82,32 +86,29 @@ export const getAllKeys = (storeName: string): Promise<IDBValidKey[]> =>
 export const clearStore = (storeName: string): Promise<void> =>
     dbOperation(db => db.clear(storeName), `Failed to clear store ${storeName}`);
 
-// FIX: Add missing functions to save and load FileSystemDirectoryHandle objects for library categories.
-// These functions are used by App.tsx to persist the user's library folder connections.
-export const saveCategorizedHandles = (
+// Functions to save and load categorized folder paths
+export const saveCategorizedPaths = (
     category: string,
-    handles: FileSystemDirectoryHandle[]
+    paths: string[]
 ): Promise<void> => {
     return dbOperation(async db => {
-        await db.put('categorizedHandles', handles, category);
-    }, `Failed to save handles for category ${category}`);
+        await db.put('categorizedPaths', paths, category);
+    }, `Failed to save paths for category ${category}`);
 };
 
-export const loadCategorizedHandles = async (): Promise<Map<string, FileSystemDirectoryHandle[]>> => {
+export const loadCategorizedPaths = async (): Promise<Map<string, string[]>> => {
     return dbOperation(async db => {
-        const tx = db.transaction('categorizedHandles', 'readonly');
+        const tx = db.transaction('categorizedPaths', 'readonly');
         const store = tx.store;
         let cursor = await store.openCursor();
-        const handlesMap = new Map<string, FileSystemDirectoryHandle[]>();
+        const pathsMap = new Map<string, string[]>();
         while (cursor) {
-            // FIX: Explicitly cast cursor.key and cursor.value to ensure correct type inference for the Map.
-            // This prevents cascading 'unknown' type errors in other parts of the application.
-            handlesMap.set(cursor.key as string, cursor.value as FileSystemDirectoryHandle[]);
+            pathsMap.set(cursor.key as string, cursor.value as string[]);
             cursor = await cursor.continue();
         }
         await tx.done;
-        return handlesMap;
-    }, 'Failed to load categorized handles');
+        return pathsMap;
+    }, 'Failed to load categorized paths');
 };
 
 
@@ -121,16 +122,15 @@ export async function addLogEntry(entry: Omit<PlaybackLogEntry, 'id' | 'timestam
 }
 
 
+// FIX: Pass the generic type to the idb `getAllFromIndex` method to ensure type safety.
 export const getLogsInRange = (startDate: Date, endDate: Date): Promise<PlaybackLogEntry[]> =>
     dbOperation(db => {
         const range = IDBKeyRange.bound(startDate.getTime(), endDate.getTime());
-        return db.getAllFromIndex('playback_log', 'timestamp', range);
+        return db.getAllFromIndex<PlaybackLogEntry>('playback_log', 'timestamp', range);
     }, 'Failed to get logs in range');
 
 
 // --- AI LOG FUNCTIONS ---
-// FIX: The 'add' operation returns the key, but the function is typed to return void.
-// Awaiting the operation and not returning a value fixes the type mismatch.
 export const addAILogEntry = (entry: Omit<AILogEntry, 'id' | 'timestamp'>): Promise<void> =>
     dbOperation(async db => {
         const timestamp = Date.now();
@@ -142,8 +142,9 @@ export const addAILogEntry = (entry: Omit<AILogEntry, 'id' | 'timestamp'>): Prom
         await db.add('ai_logs', fullEntry);
     }, 'Failed to add AI log entry');
 
+// FIX: Pass the generic type to the idb `getAllFromIndex` method to ensure type safety.
 export const getAllAILogs = async (): Promise<AILogEntry[]> => {
-    const logs = await dbOperation<AILogEntry[]>(db => db.getAllFromIndex('ai_logs', 'timestamp'), 'Failed to get all AI logs');
+    const logs = await dbOperation<AILogEntry[]>(db => db.getAllFromIndex<AILogEntry>('ai_logs', 'timestamp'), 'Failed to get all AI logs');
     return logs ? logs.reverse() : []; // Most recent first
 };
 
@@ -165,31 +166,30 @@ export const deleteAILogsInRange = (startDate: Date, endDate: Date): Promise<voi
 
 
 // --- RADIO PROGRAM FUNCTIONS ---
-// FIX: The 'put' operation returns the key, but the function is typed to return void.
-// Awaiting the operation and not returning a value fixes the type mismatch.
 export const saveRadioProgram = (program: RadioProgram): Promise<void> => 
     dbOperation(async db => { await db.put('radio_programs', program); }, 'Failed to save radio program');
 
+// FIX: Pass the generic type to the idb `getAll` method to ensure type safety.
 export const getAllRadioPrograms = (): Promise<RadioProgram[]> => 
-    dbOperation(db => db.getAll('radio_programs'), 'Failed to get all radio programs');
+    dbOperation(db => db.getAll<RadioProgram>('radio_programs'), 'Failed to get all radio programs');
 
 export const deleteRadioProgram = (id: string): Promise<void> =>
     dbOperation(db => db.delete('radio_programs', id), 'Failed to delete radio program');
 
 // --- COMMERCIAL CONTRACT FUNCTIONS ---
-// FIX: The 'put' operation returns the key, but the function is typed to return void.
-// Awaiting the operation and not returning a value fixes the type mismatch.
 export const saveCommercialContract = (contract: CommercialContract): Promise<void> =>
     dbOperation(async db => { await db.put('commercial_contracts', contract); }, 'Failed to save commercial contract');
 
+// FIX: Pass the generic type to the idb `getAll` method to ensure type safety.
 export const getAllCommercialContracts = (): Promise<CommercialContract[]> =>
-    dbOperation(db => db.getAll('commercial_contracts'), 'Failed to get all commercial contracts');
+    dbOperation(db => db.getAll<CommercialContract>('commercial_contracts'), 'Failed to get all commercial contracts');
 
 export const deleteCommercialContract = (id: string): Promise<void> =>
     dbOperation(db => db.delete('commercial_contracts', id), 'Failed to delete commercial contract');
 
+// FIX: Pass the generic type to the idb `get` method to ensure type safety.
 export const getCommercialContract = (id: string): Promise<CommercialContract | undefined> =>
-    dbOperation(db => db.get('commercial_contracts', id), 'Failed to get commercial contract');
+    dbOperation(db => db.get<CommercialContract>('commercial_contracts', id), 'Failed to get commercial contract');
 
 // --- REPAIR FUNCTION ---
 export const repairDB = async (): Promise<void> => {

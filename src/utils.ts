@@ -136,51 +136,50 @@ export const getLocalDateString = (date: Date): string => {
 /* ================================
  * BUSCA NA ÁRVORE
  * ================================ */
-const traversePath = (pathParts: string[], startingNodes: FileNode[]): FileNode | null => {
-  if (!pathParts || pathParts.length === 0 || !startingNodes) return null;
-  
-  let currentNode: FileNode | undefined = startingNodes.find(node => normPath(node.name) === normPath(pathParts[0]));
-  if (!currentNode) return null;
-
-  for (let i = 1; i < pathParts.length; i++) {
-    const segment = pathParts[i];
-    if (currentNode?.type !== 'folder' || !currentNode.children) {
-      currentNode = undefined;
-      break;
-    }
-    currentNode = currentNode.children.find(child => normPath(child.name) === normPath(segment));
-    if (!currentNode) break;
-  }
-  return currentNode || null;
-};
-
-
 export const findNodeByPath = (path: string, libraryTree: LibraryTree): FileNode | null => {
-  const nPath = normPath(path);
-  if (!nPath) return null;
-  const parts = nPath.split('/').filter(Boolean);
-  if (parts.length === 0) return null;
-  
-  for (const catKey of Object.keys(libraryTree)) {
-    const categoryContent = libraryTree[catKey];
-    if (categoryContent) {
-        if (Array.isArray(categoryContent)) {
-            const result = traversePath(parts, categoryContent);
-            if (result) return result;
+    const nPath = normPath(path);
+    if (!nPath) return null;
+
+    const allRootNodes: FileNode[] = [];
+    Object.values(libraryTree).forEach(content => {
+        if (Array.isArray(content)) {
+            allRootNodes.push(...content);
         } else {
-            for (const subNodes of Object.values(categoryContent)) {
-                const result = traversePath(parts, subNodes);
-                if (result) return result;
+            Object.values(content).forEach(nodes => allRootNodes.push(...nodes));
+        }
+    });
+
+    for (const rootNode of allRootNodes) {
+        const rootPath = normPath(rootNode.path);
+        
+        // Case 1: The path IS the root node itself.
+        if (nPath === rootPath) {
+            return rootNode;
+        }
+
+        // Case 2: The path is a descendant of this root node.
+        if (nPath.startsWith(rootPath + '/')) {
+            const relativePath = nPath.substring(rootPath.length + 1);
+            const relativeParts = relativePath.split('/').filter(Boolean);
+            
+            let currentNode: FileNode | undefined = rootNode;
+            for (const part of relativeParts) {
+                if (!currentNode || currentNode.type !== 'folder' || !currentNode.children) {
+                    currentNode = undefined;
+                    break;
+                }
+                currentNode = currentNode.children.find(child => normPath(child.name) === normPath(part));
+                if (!currentNode) break;
+            }
+
+            if (currentNode) {
+                return currentNode;
             }
         }
     }
-  }
 
-  return null;
+    return null; // Return null if no match is found after checking all roots.
 };
-
-// FIX: Add alias export to solve case-sensitivity import error.
-export { findNodeByPath as FindNodeByPath };
 
 
 // Helpers “flexíveis” para o agendador
@@ -465,47 +464,4 @@ export const libraryTreeToArray = (tree: LibraryTree): FileNode[] => {
     }
   }
   return arr;
-};
-
-// FIX: Add missing buildTreeFromHandle function to process directory handles in the browser.
-export const buildTreeFromHandle = async (
-  dirHandle: FileSystemDirectoryHandle,
-  parentPath: string = ''
-): Promise<{ rootNode: FileNode; filesMap: Map<string, File> }> => {
-  const filesMap = new Map<string, File>();
-  const currentPath = parentPath ? `${parentPath}/${dirHandle.name}` : dirHandle.name;
-
-  const children: FileNode[] = [];
-  for await (const entry of dirHandle.values()) {
-    const entryPath = `${currentPath}/${entry.name}`;
-    if (entry.kind === 'file') {
-      // FIX: Cast entry to FileSystemFileHandle to access the getFile method, as TypeScript may not narrow it from the iterator.
-      const file = await (entry as FileSystemFileHandle).getFile();
-      if (AUDIO_EXTENSIONS.some(ext => entry.name.toLowerCase().endsWith(`.${ext}`))) {
-        const fileNode: FileNode = {
-          name: entry.name,
-          type: 'file',
-          path: entryPath,
-        };
-        children.push(fileNode);
-        filesMap.set(normPath(entryPath), file);
-      }
-    } else if (entry.kind === 'directory') {
-      // FIX: Cast entry to FileSystemDirectoryHandle for the recursive call, as TypeScript may not narrow it from the iterator.
-      const { rootNode: childRoot, filesMap: childFilesMap } = await buildTreeFromHandle(entry as FileSystemDirectoryHandle, currentPath);
-      children.push(childRoot);
-      childFilesMap.forEach((file, path) => filesMap.set(path, file));
-    }
-  }
-
-  children.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-
-  const rootNode: FileNode = {
-    name: dirHandle.name,
-    type: 'folder',
-    path: currentPath,
-    children: children,
-  };
-
-  return { rootNode, filesMap };
 };

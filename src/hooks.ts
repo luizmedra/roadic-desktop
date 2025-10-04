@@ -246,6 +246,9 @@ export const useScheduler = ({
             findNextUpcomingEvent(now);
     
             const dueRuns: { event: SchedulerEvent; runTime: Date, originalIndex: number }[] = [];
+            
+            // A grace period so an event at 10:00:00 still runs if the tick happens at 10:00:01
+            const GRACE_PERIOD_SECONDS = 60; 
     
             events.forEach((event, index) => {
                 if (!event.enabled) return;
@@ -254,8 +257,14 @@ export const useScheduler = ({
                 const lastRunMinute = schedulerLastRan[event.id];
     
                 for (const run of runsForToday) {
-                    if (run <= now) {
+                    const timeDiffSeconds = (now.getTime() - run.getTime()) / 1000;
+                    
+                    // Condition 1: The run time is in the past...
+                    // Condition 2: ...but not too far in the past (within the grace period).
+                    // This prevents running events that were missed by hours or days.
+                    if (timeDiffSeconds >= 0 && timeDiffSeconds < GRACE_PERIOD_SECONDS) {
                         const runMinuteFloored = Math.floor(run.getTime() / 60000);
+                        // Condition 3: We haven't run this event for this specific minute yet.
                         if (!lastRunMinute || lastRunMinute < runMinuteFloored) {
                             dueRuns.push({ event, runTime: run, originalIndex: index });
                         }
