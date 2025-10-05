@@ -1,3 +1,5 @@
+
+
 import React, { useState, useRef } from 'react';
 import { CartPadType } from '../types';
 import { Icon } from './Icon';
@@ -38,13 +40,13 @@ const CartwallPad: React.FC<CartwallPadProps> = ({ pad, onClick, onDrop, onConte
         setDragOver(false);
     };
 
-    const isDisabled = (!pad.file && !dragOver) || pad.isOffline;
+    const isDisabled = (!pad.path && !dragOver) || pad.isOffline;
 
     return (
         <button
             ref={padRef}
             className={`cartwall-pad ${pad.isPlaying ? 'playing' : ''} ${dragOver ? 'drag-over' : ''} ${pad.isOffline ? 'offline-item' : ''}`}
-            style={{ backgroundColor: pad.file ? pad.color : undefined }}
+            style={{ backgroundColor: pad.path ? pad.color : undefined }}
             onClick={() => onClick(pad.num)}
             onDrop={handleDrop}
             onDragOver={handleDragOver}
@@ -52,10 +54,10 @@ const CartwallPad: React.FC<CartwallPadProps> = ({ pad, onClick, onDrop, onConte
             onContextMenu={(e) => onContextMenu(e, pad)}
             disabled={isDisabled}
         >
-            {pad.file && pad.isPlaying && <div className="pad-progress-bar" style={{ height: `${progress}%` }}></div>}
+            {pad.path && pad.isPlaying && <div className="pad-progress-bar" style={{ height: `${progress}%` }}></div>}
             <div className="pad-content">
                 <span className="pad-number">{pad.num}</span>
-                {pad.file ? (
+                {pad.path ? (
                     <div className="pad-info">
                         <span className="pad-name" title={pad.name}>
                             {pad.isOffline && <Icon name="cloud_off" style={{fontSize: '12px', marginRight: '4px'}} />}
