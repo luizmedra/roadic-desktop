@@ -205,13 +205,27 @@ const EventFormView = ({
                         <input type="checkbox" checked={!!currentEvent.repeatInterval && currentEvent.repeatInterval > 0} onChange={e => onUpdateField('repeatInterval', e.target.checked ? 10 : undefined)} /> Repetir evento
                     </label>
                     {currentEvent.repeatInterval && currentEvent.repeatInterval > 0 && (
-                        <div className="form-row">
-                            <div className="form-group">
-                                <label>A cada (minutos)</label>
-                                <input type="number" min="1" value={currentEvent.repeatInterval} onChange={e => onUpdateField('repeatInterval', parseInt(e.target.value) || 1)} />
+                        <>
+                            <div className="form-row">
+                                <div className="form-group">
+                                    <label>A cada (minutos)</label>
+                                    <input type="number" min="1" value={currentEvent.repeatInterval} onChange={e => onUpdateField('repeatInterval', parseInt(e.target.value) || 1)} />
+                                </div>
+                                <TimeInput label="Até (HH:MM)" value={currentEvent.repeatUntil || '23:59'} onChange={(newTime) => onUpdateField('repeatUntil', newTime)} />
                             </div>
-                            <TimeInput label="Até (HH:MM)" value={currentEvent.repeatUntil || '23:59'} onChange={(newTime) => onUpdateField('repeatUntil', newTime)} />
-                        </div>
+                            <label className="checkbox-label" style={{ marginTop: '16px' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={currentEvent.strictTime || false}
+                                    onChange={(e) => onUpdateField('strictTime', e.target.checked)}
+                                />
+                                Executar apenas dentro do horário programado
+                            </label>
+                            <p className="form-hint" style={{ paddingLeft: '24px', marginTop: '4px' }}>
+                                Se marcado, o evento só será executado entre o "Horário de Início" e "Até".<br/>
+                                Se desmarcado, ele continuará repetindo 24h nos dias selecionados (ideal para Hora Certa).
+                            </p>
+                        </>
                     )}
                 </div>
 

@@ -6,29 +6,62 @@ import { findNodeByPath, flattenFolder, getAudioDuration, formatDuration, normPa
 // --- SCHEDULER ENGINE ---
 const getAllRunsForDay = (event: SchedulerEvent, date: Date): Date[] => {
     const runs: Date[] = [];
-    if (!event.enabled || !event.days.includes(date.getDay())) return runs;
-    
-    const [eventHour, eventMinute] = event.time.split(':').map(Number);
-
-    const primaryRun = new Date(date);
-    primaryRun.setHours(eventHour, eventMinute, 0, 0);
-    runs.push(primaryRun);
-    
-    if (event.repeatInterval && event.repeatInterval > 0) {
-        const [endH, endM] = (event.repeatUntil || '23:59').split(':').map(Number);
-        const endTimeToday = new Date(date);
-        endTimeToday.setHours(endH, endM, 0, 0);
-
-        let repeatTime = new Date(primaryRun);
-        repeatTime.setMinutes(repeatTime.getMinutes() + event.repeatInterval);
-        
-        while (repeatTime <= endTimeToday && repeatTime > primaryRun) {
-            runs.push(new Date(repeatTime));
-            repeatTime.setMinutes(repeatTime.getMinutes() + event.repeatInterval);
-        }
+    if (!event.enabled || !event.days.includes(date.getDay())) {
+        return runs;
     }
+
+    const [eventHour, eventMinute] = event.time.split(':').map(Number);
+    const eventStartTimeOnDate = new Date(date);
+    eventStartTimeOnDate.setHours(eventHour, eventMinute, 0, 0);
+
+    // For non-repeating events, it's simple.
+    if (!event.repeatInterval || event.repeatInterval <= 0) {
+        runs.push(eventStartTimeOnDate);
+        return runs;
+    }
+
+    // For repeating events...
+    const [endH, endM] = (event.repeatUntil || '23:59').split(':').map(Number);
+    const endTimeOnDate = new Date(date);
+    endTimeOnDate.setHours(endH, endM, 0, 0);
+    const interval = event.repeatInterval;
+
+    let currentTime;
+    
+    const yesterday = new Date(date);
+    yesterday.setDate(date.getDate() - 1);
+    // Only consider continuation if the event is NOT strictTime
+    const wasActiveYesterday = !event.strictTime && event.days.includes(yesterday.getDay());
+
+
+    if (wasActiveYesterday) {
+        // This block will only be entered for non-strict, continuation events.
+        const startMinutesAnchor = eventHour * 60 + eventMinute;
+        const minuteOffset = startMinutesAnchor % interval;
+        
+        currentTime = new Date(date);
+        currentTime.setHours(0, minuteOffset, 0, 0);
+
+        // Ensure the first calculated time is on the correct day (handles offsets that might start at 23:xx on the previous day)
+        while (currentTime.getDate() < date.getDate()) {
+            currentTime.setMinutes(currentTime.getMinutes() + interval);
+        }
+    } else {
+        // This block will be entered for ALL strict events, and for non-strict events on their first day.
+        currentTime = new Date(eventStartTimeOnDate);
+    }
+    
+    // The loop logic remains identical.
+    while (currentTime.getTime() <= endTimeOnDate.getTime()) {
+        if (currentTime.getTime() >= eventStartTimeOnDate.getTime() || wasActiveYesterday) {
+             runs.push(new Date(currentTime));
+        }
+        currentTime.setMinutes(currentTime.getMinutes() + interval);
+    }
+
     return runs;
 };
+
 
 export const useScheduler = ({
     events,
@@ -245,24 +278,59 @@ export const useScheduler = ({
     
             findNextUpcomingEvent(now);
     
-            const dueRuns: { event: SchedulerEvent; runTime: Date, originalIndex: number }[] = [];
-    
+            const dueRuns: { event: SchedulerEvent; runTime: Date; originalIndex: number }[] = [];
+            const latestRunsToMark = new Map<string, number>();
+
             events.forEach((event, index) => {
                 if (!event.enabled) return;
-    
-                const runsForToday = getAllRunsForDay(event, now);
-                const lastRunMinute = schedulerLastRan[event.id];
-    
-                for (const run of runsForToday) {
-                    if (run <= now) {
-                        const runMinuteFloored = Math.floor(run.getTime() / 60000);
-                        if (!lastRunMinute || lastRunMinute < runMinuteFloored) {
-                            dueRuns.push({ event, runTime: run, originalIndex: index });
+
+                // Check today and yesterday to handle missed events after restart
+                for (let i = 0; i >= -1; i--) {
+                    const dateToCheck = new Date(now);
+                    dateToCheck.setDate(now.getDate() + i);
+                    
+                    const runsForDay = getAllRunsForDay(event, dateToCheck);
+                    const lastRunMinute = schedulerLastRan[event.id];
+
+                    for (const run of runsForDay) {
+                        if (run <= now) {
+                            const runMinuteFloored = Math.floor(run.getTime() / 60000);
+                            if (!lastRunMinute || lastRunMinute < runMinuteFloored) {
+                                // This is a due, un-run event.
+                                
+                                // Always mark it to prevent re-triggering. Find the latest one.
+                                const existingMark = latestRunsToMark.get(event.id);
+                                if (!existingMark || existingMark < runMinuteFloored) {
+                                    latestRunsToMark.set(event.id, runMinuteFloored);
+                                }
+
+                                // Only execute if it's recent (e.g., within the last 5 minutes)
+                                const minutesAgo = (now.getTime() - run.getTime()) / 60000;
+                                if (minutesAgo < 5) {
+                                    dueRuns.push({ event, runTime: run, originalIndex: index });
+                                } else {
+                                    console.log(`[Scheduler] Skipping stale event: "${event.name}" scheduled for ${run.toLocaleTimeString()}`);
+                                }
+                            }
                         }
                     }
                 }
             });
-    
+
+            // Update the last run time for all due events (both executed and skipped)
+            if (latestRunsToMark.size > 0) {
+                setSchedulerLastRan(prev => {
+                    const updated = { ...prev };
+                    for (const [id, minute] of latestRunsToMark.entries()) {
+                        if (!updated[id] || updated[id] < minute) {
+                            updated[id] = minute;
+                        }
+                    }
+                    return updated;
+                });
+            }
+
+            // Execute only the recent due runs
             if (dueRuns.length > 0) {
                 const sortedRuns = dueRuns.sort((a, b) => {
                     const timeDiff = a.runTime.getTime() - b.runTime.getTime();
@@ -270,28 +338,12 @@ export const useScheduler = ({
                     return a.originalIndex - b.originalIndex;
                 });
                 
-                const latestRunsToMark = new Map<string, number>();
-                sortedRuns.forEach(run => {
-                    const runMinute = Math.floor(run.runTime.getTime() / 60000);
-                    const existing = latestRunsToMark.get(run.event.id);
-                    if (!existing || existing < runMinute) {
-                        latestRunsToMark.set(run.event.id, runMinute);
-                    }
-                });
-
-                if (latestRunsToMark.size > 0) {
-                    setSchedulerLastRan(prev => ({
-                        ...prev,
-                        ...Object.fromEntries(latestRunsToMark.entries()),
-                    }));
-                }
-
                 handleTriggerEventsBatch(sortedRuns);
             }
         };
     
         const intervalId = setInterval(schedulerTick, 1000);
-        schedulerTick();
+        schedulerTick(); // Initial run
     
         return () => clearInterval(intervalId);
     }, [events, findNextUpcomingEvent, handleTriggerEventsBatch, schedulerLastRan, setSchedulerLastRan]);
@@ -409,4 +461,3 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
     const formattedTime = time.toLocaleTimeString('pt-BR');
 
     return { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation };
-};

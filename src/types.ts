@@ -111,6 +111,7 @@ export interface BaseSchedulerEvent {
     enabled: boolean;
     repeatInterval?: number; // In minutes
     repeatUntil?: string; // HH:MM
+    strictTime?: boolean; // Should the event only run within the time window?
 }
 
 export interface MusicaAleatoriaEvent extends BaseSchedulerEvent {
@@ -226,8 +227,7 @@ export interface FadeSettings {
     pauseDuration?: number;
     silenceThreshold?: number;
     
-    // MÚSICA → VINHETA (NOVO)
-    musicToJingleFade?: boolean; // Ativar detecção para música → vinheta
+    smartTransitionBySilence?: boolean; // Ativar detecção de silêncio
     jingleSilenceThreshold?: number; // dB threshold para silêncio (-40 padrão)
     maxSilenceDuration?: number; // segundos de silêncio antes do fade (2.0 padrão)
     emergencyFadeOut?: number; // duração do fade de emergência (1.5 padrão)

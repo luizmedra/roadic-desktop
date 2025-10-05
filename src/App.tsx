@@ -191,7 +191,7 @@ export const App = () => {
         overlap: 6, 
         fadeOut: 3, 
         minDuration: 15,
-        musicToJingleFade: false,
+        smartTransitionBySilence: true,
         jingleSilenceThreshold: -40,
         maxSilenceDuration: 2.0,
         emergencyFadeOut: 1.5,
@@ -818,13 +818,13 @@ export const App = () => {
         });
     }, []);
     
-    const triggerSilenceFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
+    const triggerSmartFade = useCallback((nextTrack: PlaylistItem, nextIndex: number) => {
         if (isChangingTrackRef.current) {
-            console.log("[Silence Fade] Bloqueado, transição já em andamento.");
+            console.log("[Smart Fade] Bloqueado, transição já em andamento.");
             return;
         }
         
-        console.log(`[Silence Fade] 🎵→🎶 Iniciando fade automático: "${currentTrack?.name}" → "${nextTrack.name}"`);
+        console.log(`[Smart Fade] 🎵→🎶 Iniciando fade por silêncio: "${currentTrack?.name}" → "${nextTrack.name}"`);
         isChangingTrackRef.current = true;
 
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -838,23 +838,29 @@ export const App = () => {
             return;
         }
         
-        const emergencyFadeDuration = fadeSettings.emergencyFadeOut || 1.5;
+        const fadeOutDuration = fadeSettings.emergencyFadeOut || 1.5;
         const now = context.currentTime;
 
         activeGain.gain.cancelScheduledValues(now);
         activeGain.gain.setValueAtTime(activeGain.gain.value, now);
-        activeGain.gain.linearRampToValueAtTime(0, now + emergencyFadeDuration);
+        activeGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
 
+        const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
+        let objectUrlToRevoke: string | null = null;
+        
         if (nextTrack.file) {
-            inactiveAudio.src = URL.createObjectURL(nextTrack.file);
-            playerPathRefB.current = nextTrack.path;
+            const url = URL.createObjectURL(nextTrack.file);
+            inactiveAudio.src = url;
+            objectUrlToRevoke = url; // Not really needed if we use object URLs per-track load, but good practice
+            inactivePlayerPathRef.current = nextTrack.path;
         } else if (nextTrack.path) {
             const fileUrl = toFileURL(nextTrack.path);
             if (fileUrl) {
                 inactiveAudio.src = fileUrl;
-                playerPathRefB.current = nextTrack.path;
+                inactivePlayerPathRef.current = nextTrack.path;
             }
         }
+
 
         setTimeout(() => {
             if (activeAudio) activeAudio.pause();
@@ -869,87 +875,16 @@ export const App = () => {
             setCurrentTrackIndex(nextIndex);
             activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
             
-            silenceDetectionRef.current.isMonitoring = false;
-            silenceDetectionRef.current.silenceStartTime = null;
+            if (silenceDetectionRef.current) {
+                silenceDetectionRef.current.isMonitoring = false;
+                silenceDetectionRef.current.silenceStartTime = null;
+            }
             
-            // Unlock after transition is fully complete
             setTimeout(() => { isChangingTrackRef.current = false; }, 100);
             
-        }, emergencyFadeDuration * 1000);
+        }, fadeOutDuration * 1000);
 
     }, [currentTrack, fadeSettings, isDucking, duckingEnabled, volume]);
-
-    const checkAudioLevels = useCallback(() => {
-        const analyser = masterAnalyserNodeRef.current;
-        const detection = silenceDetectionRef.current;
-        const currentPlayingTrack = playlist[currentTrackIndex] || null;
-
-        if (!analyser || !isPlaying || !currentPlayingTrack || isChangingTrackRef.current) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        if (currentPlayingTrack.type !== 'music' || currentPlayingTrack.isStream || currentPlayingTrack.isSnippet) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        const nextPlayableIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline && !track.isDuplicate);
-        if (nextPlayableIndex === -1) {
-            detection.isMonitoring = false;
-            return;
-        }
-        
-        // --- DEFENSIVE CHECK ---
-        const nextTrack = playlist[nextPlayableIndex];
-        if (nextTrack.type === 'event_placeholder' || nextTrack.type === 'bloco_comercial_placeholder') {
-            detection.isMonitoring = false;
-            return; // Do not monitor if the next item is a placeholder
-        }
-
-        const shouldMonitor = fadeSettings.musicToJingleFade && (nextTrack.type === 'vignette' || nextTrack.type === 'commercial');
-        if (!shouldMonitor) {
-            detection.isMonitoring = false;
-            return;
-        }
-
-        const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
-        if (!activeAudio || !isFinite(activeAudio.duration)) return;
-
-        const analysisWindow = fadeSettings.jingleAnalysisWindow || 10;
-        const timeRemaining = activeAudio.duration - activeAudio.currentTime;
-
-        if (timeRemaining > analysisWindow) {
-            detection.isMonitoring = false;
-            return;
-        }
-        
-        if (!detection.audioBuffer) {
-            detection.audioBuffer = new Float32Array(analyser.fftSize);
-        }
-        analyser.getFloatTimeDomainData(detection.audioBuffer);
-
-        let sum = 0.0;
-        for (let i = 0; i < detection.audioBuffer.length; i++) {
-            sum += detection.audioBuffer[i] * detection.audioBuffer[i];
-        }
-        const rms = Math.sqrt(sum / detection.audioBuffer.length);
-        const db = 20 * Math.log10(rms || 0.0001);
-
-        const silenceThreshold = fadeSettings.jingleSilenceThreshold || -40;
-        const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 2.0) * 1000;
-        const now = performance.now();
-
-        if (db < silenceThreshold) {
-            if (detection.silenceStartTime === null) {
-                detection.silenceStartTime = now;
-            } else if (now - detection.silenceStartTime >= maxSilenceDuration) {
-                triggerSilenceFade(nextTrack, nextPlayableIndex);
-            }
-        } else {
-            detection.silenceStartTime = null;
-        }
-    }, [isPlaying, playlist, currentTrackIndex, fadeSettings, triggerSilenceFade]);
 
     useEffect(() => {
         const { eq, compressor } = dspSettings;
@@ -1765,29 +1700,73 @@ export const App = () => {
     }, [autoPlay, currentTrackIndex, currentTrack, isResolvingEvent, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
 
     useEffect(() => {
+        // --- CONSOLIDATED TRANSITION LOGIC ---
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
-        
         if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream || isChangingTrackRef.current) {
+            if (silenceDetectionRef.current) silenceDetectionRef.current.silenceStartTime = null;
             return;
         }
     
         const timeRemaining = activeAudio.duration - activeAudio.currentTime;
         const nextPlayableIndex = playlist.findIndex((track, index) => index > currentTrackIndex && !track.isOffline && !track.isDuplicate);
     
-        if (fadeSettings.enabled && nextPlayableIndex !== -1) {
-            const nextTrack = playlist[nextPlayableIndex];
-            
-            if (!nextTrack || nextTrack.type === 'event_placeholder' || nextTrack.type === 'bloco_comercial_placeholder') {
-                return;
+        if (nextPlayableIndex === -1) {
+            if (silenceDetectionRef.current) silenceDetectionRef.current.silenceStartTime = null;
+            return;
+        }
+        const nextTrack = playlist[nextPlayableIndex];
+        if (!nextTrack || nextTrack.type === 'event_placeholder' || nextTrack.type === 'bloco_comercial_placeholder') {
+             if (silenceDetectionRef.current) silenceDetectionRef.current.silenceStartTime = null;
+            return;
+        }
+    
+        // --- 1. SILENCE DETECTION (PRIORITY) ---
+        if (fadeSettings.smartTransitionBySilence && currentTrack?.type === 'music') {
+            const analysisWindow = fadeSettings.jingleAnalysisWindow || 10;
+            if (timeRemaining <= analysisWindow) {
+                const analyser = masterAnalyserNodeRef.current;
+                if (analyser) {
+                    if (!silenceDetectionRef.current.audioBuffer || silenceDetectionRef.current.audioBuffer.length !== analyser.fftSize) {
+                        silenceDetectionRef.current.audioBuffer = new Float32Array(analyser.fftSize);
+                    }
+                    analyser.getFloatTimeDomainData(silenceDetectionRef.current.audioBuffer);
+    
+                    let sum = 0.0;
+                    for (let i = 0; i < silenceDetectionRef.current.audioBuffer.length; i++) {
+                        sum += silenceDetectionRef.current.audioBuffer[i] * silenceDetectionRef.current.audioBuffer[i];
+                    }
+                    const rms = Math.sqrt(sum / silenceDetectionRef.current.audioBuffer.length);
+                    const db = 20 * Math.log10(rms || 0.0001);
+    
+                    const silenceThreshold = fadeSettings.jingleSilenceThreshold || -40;
+                    const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 2.0) * 1000;
+                    const now = performance.now();
+    
+                    if (db < silenceThreshold) {
+                        if (silenceDetectionRef.current.silenceStartTime === null) {
+                            silenceDetectionRef.current.silenceStartTime = now;
+                        } else if (now - (silenceDetectionRef.current.silenceStartTime || 0) >= maxSilenceDuration) {
+                            triggerSmartFade(nextTrack, nextPlayableIndex);
+                            return; // Exit: Smart fade was triggered
+                        }
+                    } else {
+                        silenceDetectionRef.current.silenceStartTime = null;
+                    }
+                }
+            } else {
+                silenceDetectionRef.current.silenceStartTime = null;
             }
-
-            const canTransition = currentTrack?.type === 'music' && 
-                                  nextTrack.type === 'music' && 
-                                  !currentTrack.isSnippet && 
-                                  !nextTrack.isSnippet && 
-                                  activeAudio.duration >= fadeSettings.minDuration && 
-                                  nextTrack.duration >= fadeSettings.minDuration;
-            
+        }
+    
+        // --- 2. TIME-BASED CROSSFADE (FALLBACK) ---
+        if (fadeSettings.enabled) {
+            const canTransition = currentTrack?.type === 'music' &&
+                nextTrack.type === 'music' &&
+                !currentTrack.isSnippet &&
+                !nextTrack.isSnippet &&
+                activeAudio.duration >= fadeSettings.minDuration &&
+                nextTrack.duration >= fadeSettings.minDuration;
+    
             if (canTransition && timeRemaining <= fadeSettings.overlap) {
                 console.log(`[Transition] Crossfade por tempo iniciado para: "${currentTrack?.name}"`);
                 isChangingTrackRef.current = true;
@@ -1797,18 +1776,24 @@ export const App = () => {
                 const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
                 const context = audioContextRef.current;
     
-                if (!context || !inactiveAudio || !activeGain || !inactiveGain || !nextTrack.file) {
+                if (!context || !inactiveAudio || !activeGain || !inactiveGain || (!nextTrack.file && !nextTrack.path)) {
                     isChangingTrackRef.current = false;
                     return;
                 }
     
                 const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
-                inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+
+                if (nextTrack.file) {
+                    inactiveAudio.src = URL.createObjectURL(nextTrack.file);
+                } else if (nextTrack.path) {
+                    const fileUrl = toFileURL(nextTrack.path);
+                    if (fileUrl) inactiveAudio.src = fileUrl;
+                }
                 inactivePlayerPathRef.current = nextTrack.path;
-                
+    
                 inactiveAudio.currentTime = 0;
                 inactiveAudio.play().catch(console.error);
-                
+    
                 const now = context.currentTime;
                 const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
                 const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
@@ -1822,37 +1807,17 @@ export const App = () => {
                 inactiveGain.gain.linearRampToValueAtTime(targetVolume, now + fadeOutDuration);
     
                 setTimeout(() => {
-                    if (activeAudio) {
-                        activeAudio.pause();
-                    }
+                    if (activeAudio) activeAudio.pause();
                     setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
-                    // FIX: Reset timers on track change via transition.
                     setCurrentTime(0);
                     setDuration(0);
                     setCurrentTrackIndex(nextPlayableIndex);
                     activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
                     isChangingTrackRef.current = false;
                 }, fadeOutDuration * 1000);
-                return;
             }
         }
-    }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, isDucking, duckingEnabled, volume]);
-
-    useEffect(() => {
-        if (!fadeSettings.musicToJingleFade) {
-            silenceDetectionRef.current.isMonitoring = false;
-            return;
-        }
-
-        const intervalId = setInterval(() => {
-            checkAudioLevels();
-        }, 250);
-
-        return () => {
-            clearInterval(intervalId);
-            silenceDetectionRef.current.isMonitoring = false;
-        };
-    }, [checkAudioLevels, fadeSettings.musicToJingleFade]);
+    }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, triggerSmartFade, isDucking, duckingEnabled, volume]);
 
     const handlePlayerError = (e: React.SyntheticEvent<HTMLAudioElement>) => {
         const error = e.currentTarget.error;

@@ -35,7 +35,7 @@ export const FadeOptionsModal = ({
                     </div>
 
                     <div className={`options-section ${!settings.enabled ? 'disabled-section' : ''}`}>
-                        <h4>Volume Gradativo (Crossfade Padrão)</h4>
+                        <h4>Crossfade Padrão (por Tempo)</h4>
                         <div className="form-row">
                              <div className="form-group">
                                 <label>Sobrepôr áudios nos últimos (segundos)</label>
@@ -58,16 +58,16 @@ export const FadeOptionsModal = ({
                         <label className="checkbox-label" style={{fontSize: '16px', fontWeight: 600}}>
                             <input 
                                 type="checkbox" 
-                                checked={settings.musicToJingleFade || false} 
-                                onChange={e => handleUpdate('musicToJingleFade', e.target.checked)} 
+                                checked={settings.smartTransitionBySilence || false} 
+                                onChange={e => handleUpdate('smartTransitionBySilence', e.target.checked)} 
                             />
-                            🎵→🎶 Fade Especial: Música para Vinheta/Jingle
+                            🧠 Transição Inteligente (por Silêncio)
                         </label>
-                        <p className="form-hint">Elimina silêncios longos no final das músicas antes de vinhetas.</p>
+                        <p className="form-hint">Detecta o silêncio no final das músicas para iniciar a próxima faixa, eliminando pausas ou cortes abruptos.</p>
                     </div>
 
-                    <div className={`options-section ${!(settings.musicToJingleFade || false) ? 'disabled-section' : ''}`}>
-                        <h4>Configurações Música → Vinheta</h4>
+                    <div className={`options-section ${!(settings.smartTransitionBySilence || false) ? 'disabled-section' : ''}`}>
+                        <h4>Configurações da Transição Inteligente</h4>
                         <div className="form-row">
                             <div className="form-group">
                                 <label>Detecção de Silêncio: {(settings.jingleSilenceThreshold || -40).toFixed(0)} dB</label>
@@ -78,7 +78,7 @@ export const FadeOptionsModal = ({
                                     step="1" 
                                     value={settings.jingleSilenceThreshold || -40} 
                                     onChange={e => handleUpdate('jingleSilenceThreshold', Number(e.target.value))} 
-                                    disabled={!(settings.musicToJingleFade || false)} 
+                                    disabled={!(settings.smartTransitionBySilence || false)} 
                                 />
                                 <p className="form-hint">Sons abaixo deste nível serão considerados silêncio.</p>
                             </div>
@@ -91,14 +91,14 @@ export const FadeOptionsModal = ({
                                     step="0.5" 
                                     value={settings.maxSilenceDuration || 2.0} 
                                     onChange={e => handleUpdate('maxSilenceDuration', Number(e.target.value))} 
-                                    disabled={!(settings.musicToJingleFade || false)} 
+                                    disabled={!(settings.smartTransitionBySilence || false)} 
                                 />
                                 <p className="form-hint">Se detectar mais silêncio que isso, inicia fade out automático.</p>
                             </div>
                         </div>
                         <div className="form-row">
                             <div className="form-group">
-                                <label>Fade Out de Emergência (segundos)</label>
+                                <label>Duração do Fade Out (segundos)</label>
                                 <input 
                                     type="number" 
                                     min="0.5" 
@@ -106,7 +106,7 @@ export const FadeOptionsModal = ({
                                     step="0.1" 
                                     value={settings.emergencyFadeOut || 1.5} 
                                     onChange={e => handleUpdate('emergencyFadeOut', Number(e.target.value))} 
-                                    disabled={!(settings.musicToJingleFade || false)} 
+                                    disabled={!(settings.smartTransitionBySilence || false)} 
                                 />
                                 <p className="form-hint">Velocidade do fade quando detecta silêncio excessivo.</p>
                             </div>
@@ -119,7 +119,7 @@ export const FadeOptionsModal = ({
                                     step="1" 
                                     value={settings.jingleAnalysisWindow || 10} 
                                     onChange={e => handleUpdate('jingleAnalysisWindow', Number(e.target.value))} 
-                                    disabled={!(settings.musicToJingleFade || false)} 
+                                    disabled={!(settings.smartTransitionBySilence || false)} 
                                 />
                                 <p className="form-hint">Monitora esta janela de tempo para detectar silêncios.</p>
                             </div>
@@ -131,7 +131,7 @@ export const FadeOptionsModal = ({
                             <p style={{margin: 0, fontSize: '14px', lineHeight: '1.4'}}>
                                 • Monitora os últimos <strong>{settings.jingleAnalysisWindow || 10}s</strong> da música<br/>
                                 • Se detectar <strong>&gt;{settings.maxSilenceDuration || 2}s</strong> de silêncio, inicia fade automático<br/>
-                                • Fade de <strong>{settings.emergencyFadeOut || 1.5}s</strong> e dispara a vinheta<br/>
+                                • Fade de <strong>{settings.emergencyFadeOut || 1.5}s</strong> e dispara a próxima faixa<br/>
                                 • <strong>Resultado:</strong> Transição profissional sem "dead air"
                             </p>
                         </div>
@@ -197,9 +197,9 @@ export const FadeOptionsModal = ({
                     <div className="form-group" style={{marginTop: '24px', padding: '12px', backgroundColor: 'rgba(0,100,200,0.1)', borderRadius: '8px'}}>
                         <h5 style={{margin: '0 0 8px 0', color: '#0066cc'}}>📊 Status Atual:</h5>
                         <div style={{fontSize: '14px', fontFamily: 'monospace'}}>
-                            <div>• Fade Geral: <strong>{settings.enabled ? '✅ Ativo' : '❌ Desativo'}</strong></div>
-                            <div>• Música→Vinheta: <strong>{(settings.musicToJingleFade || false) ? '✅ Ativo' : '❌ Desativo'}</strong></div>
-                            <div>• Transições Inteligentes: <strong>{(settings.smartTransitions || false) ? '✅ Ativo' : '❌ Desativo'}</strong></div>
+                            <div>• Crossfade Padrão: <strong>{settings.enabled ? '✅ Ativo' : '❌ Desativo'}</strong></div>
+                            <div>• Transição por Silêncio: <strong>{(settings.smartTransitionBySilence || false) ? '✅ Ativo' : '❌ Desativo'}</strong></div>
+                            <div>• Transições Experimentais: <strong>{(settings.smartTransitions || false) ? '✅ Ativo' : '❌ Desativo'}</strong></div>
                         </div>
                     </div>
                 </div>
