@@ -24,6 +24,7 @@
   "license": "MIT",
   "dependencies": {
     "@google/genai": "^1.20.0",
+    "electron-updater": "^6.1.7",
     "idb": "^8.0.0",
     "lamejs": "^1.2.1",
     "react": "^18.3.1",
@@ -44,6 +45,14 @@
   "build": {
     "appId": "com.roadic.automation",
     "productName": "ROADIC Automation",
+    "artifactName": "RoadicSetup-v${version}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "SEU_USUARIO_GITHUB",
+        "repo": "roadic-desktop"
+      }
+    ],
     "files": [
       "dist/**/*",
       "public/**/*",
@@ -58,9 +67,8 @@
     },
     "extraResources": [
       {
-        "from": "public",
-        "to": "public",
-        "filter": ["**/*"]
+        "from": "public/manual.pdf",
+        "to": "manual.pdf"
       }
     ],
     "win": {

@@ -1,6 +1,7 @@
+
 // FIX: Import HTMLAttributes to make it available for module augmentation.
 import type { HTMLAttributes } from 'react';
-import { FileNode, LibraryTree } from './types'; // Import FileNode for IPC typing
+import { FileNode, MusicSubcategories } from './types'; // Import FileNode for IPC typing
 
 // Augment React's HTMLAttributes to include non-standard directory attributes
 declare module 'react' {
@@ -73,6 +74,18 @@ declare global {
     interface FileSystemRemoveOptions {
         recursive?: boolean;
     }
+    
+    interface UpdateMessage {
+        type: 'checking' | 'available' | 'not-available' | 'error' | 'progress' | 'downloaded';
+        text?: string;
+        info?: any;
+        progress?: {
+            percent: number;
+            bytesPerSecond: number;
+            total: number;
+            transferred: number;
+        };
+    }
 
     // Interface para o objeto Electron exposto pelo preload.js
     interface ElectronApi {
@@ -82,9 +95,32 @@ declare global {
       onStreamingStatus: (callback: (status: { status: string, message: string }) => void) => () => void;
       removeAllListeners: (channel: string) => void;
       updateMetadata: (songTitle: string) => void;
+      resolveStreamUrl: (url: string) => Promise<{ success: boolean; url?: string; error?: string }>;
+      // FIX: Add reloadApp to the API definition.
+      reloadApp: () => Promise<void>;
       // --- NOVOS MÉTODOS PARA ARQUIVOS NATIVOS ---
       selectFolder: () => Promise<string | null>;
-      readLibraryPaths: (paths: { [category: string]: string[] }) => Promise<LibraryTree>;
+      readLibraryPaths: (data: { categorizedPaths: { [category: string]: string[] }, folderSubcategoryMap: Record<string, string> }) => Promise<{ [category: string]: FileNode[] | MusicSubcategories }>;
+      savePlaylistFile: (data: { content: string; suggestedName: string; }) => Promise<{ success: boolean; filePath?: string; error?: string; canceled?: boolean; }>;
+      // FIX: Changed data type from `Buffer` to `Uint8Array` because `Buffer` is a Node.js type not available in the renderer context. `Uint8Array` is the correct type for binary data sent via IPC, which `fs.writeFile` in the main process can handle.
+      saveRecording: (data: { data: Uint8Array; suggestedName: string; }) => Promise<{ success: boolean; filePath?: string; error?: string; canceled?: boolean; }>;
+      
+      // NOVO: Porta do Proxy de Áudio
+      getAudioProxyPort: () => Promise<number>;
+      
+      // NOVO: Abrir Documentação PDF
+      openDocumentation: () => Promise<{ success: boolean; error?: string }>;
+
+      // NOVO: Adiciona o listener para o comando de limpar playlist ao sair
+      onClearPlaylistOnExit: (callback: () => void) => () => void;
+      // NOVO: Renderer avisa que terminou a limpeza e pode fechar
+      playlistClearedForExit: () => void;
+      
+      // NOVO: Auto Update
+      checkForUpdates: () => void;
+      downloadUpdate: () => void;
+      quitAndInstall: () => void;
+      onUpdateMessage: (callback: (msg: UpdateMessage) => void) => () => void;
     }
 
     interface Window {

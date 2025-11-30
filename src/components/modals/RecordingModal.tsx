@@ -69,8 +69,6 @@ export const RecordingModal = ({
   type Status = 'idle' | 'recording' | 'paused' | 'saving' | 'error';
   const [status, setStatus] = useState<Status>('idle');
   const [elapsedTime, setElapsedTime] = useState(0);
-  const [fileHandle, setFileHandle] = useState<FileSystemFileHandle | null>(null);
-  const [fileName, setFileName] = useState('');
   const [autoStopMinutes, setAutoStopMinutes] = useState(60);
   const [isAutoStopEnabled, setIsAutoStopEnabled] = useState(false);
   const [error, setError] = useState('');
@@ -81,24 +79,33 @@ export const RecordingModal = ({
   const analyserNodeRef = useRef<AnalyserNode | null>(null);
   const localAudioContextRef = useRef<AudioContext | null>(null);
 
-  // Reset quando fecha modal
-  useEffect(() => {
-    if (!isOpen) {
-      if (status === 'recording' || status === 'paused') {
-        handleStop();
+  const stopAndReset = useCallback(() => {
+      if (mediaRecorderRef.current) {
+          mediaRecorderRef.current.onstop = null;
+          if (mediaRecorderRef.current.state !== 'inactive') {
+            mediaRecorderRef.current.stop();
+          }
       }
-      setStatus('idle');
-      setElapsedTime(0);
-      setFileHandle(null);
-      setFileName('');
-      setError('');
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-      if (localAudioContextRef.current) {
-        localAudioContextRef.current.close();
-        localAudioContextRef.current = null;
-      }
-    }
-  }, [isOpen]);
+      mediaRecorderRef.current = null;
+      recordedChunksRef.current = [];
+      setElapsedTime(0);
+      setStatus('idle');
+      setError('');
+  }, []);
+  
+  // Limpa tudo ao desmontar ou fechar
+  useEffect(() => {
+      return () => {
+          stopAndReset();
+          if (localAudioContextRef.current) {
+            localAudioContextRef.current.close().catch(console.error);
+            localAudioContextRef.current = null;
+            analyserNodeRef.current = null;
+          }
+      };
+  }, [stopAndReset]);
+
 
   // Configura Analyser para VU
   useEffect(() => {
@@ -110,51 +117,68 @@ export const RecordingModal = ({
       analyser.fftSize = 256;
       source.connect(analyser);
       analyserNodeRef.current = analyser;
+    } else if (!isOpen && localAudioContextRef.current) {
+        localAudioContextRef.current.close().catch(console.error);
+        localAudioContextRef.current = null;
+        analyserNodeRef.current = null;
     }
   }, [isOpen, audioStream]);
 
   const processAndSave = useCallback(async () => {
-    if (recordedChunksRef.current.length === 0 || !fileHandle) {
-      setStatus('idle');
+    if (recordedChunksRef.current.length === 0) {
+      stopAndReset();
       return;
     }
     setStatus('saving');
+
     try {
-      const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm' });
+      const blob = new Blob(recordedChunksRef.current, { type: 'audio/webm;codecs=opus' });
       const arrayBuffer = await blob.arrayBuffer();
 
-      const audioCtx = localAudioContextRef.current || new AudioContext();
-      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+      const audioCtxForDecoding = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const audioBuffer = await audioCtxForDecoding.decodeAudioData(arrayBuffer);
       const wavBlob = audioBufferToWav(audioBuffer);
+      const wavBuffer = await wavBlob.arrayBuffer();
+      audioCtxForDecoding.close();
 
-      const writable = await fileHandle.createWritable();
-      await writable.write(wavBlob);
-      await writable.close();
+      const suggestedName = `gravacao-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}.wav`;
+      
+      if (window.electron?.saveRecording) {
+        const result = await window.electron.saveRecording({
+            data: new Uint8Array(wavBuffer),
+            suggestedName
+        });
+        if (result.error) throw new Error(result.error);
+        if (result.canceled) console.log('Save cancelled by user.');
+      } else {
+        throw new Error('Função de gravação não disponível.');
+      }
     } catch (e) {
       console.error("Erro ao salvar:", e);
-      setError("Falha ao salvar o arquivo.");
+      const errorMessage = e instanceof Error ? e.message : 'Ocorreu um erro desconhecido.';
+      setError(`Falha ao salvar o arquivo: ${errorMessage}`);
       setStatus('error');
     } finally {
-      if (status !== 'error') setStatus('idle');
-      recordedChunksRef.current = [];
+        // Apenas reseta o estado se não for um erro, para o usuário ver a mensagem.
+        if (status !== 'error') {
+            stopAndReset();
+        }
     }
-  }, [fileHandle, status]);
+  }, [stopAndReset, status]);
 
   const handleStart = async () => {
     if (!audioStream) {
-      setError("Fluxo de áudio não disponível.");
+      setError("Fluxo de áudio não disponível para gravação.");
+      setStatus('error');
       return;
     }
-    try {
-      const handle = await window.showSaveFilePicker({
-        suggestedName: `gravacao-${new Date().toISOString().slice(0, 10)}.wav`,
-        types: [{ description: 'WAV Audio File', accept: { 'audio/wav': ['.wav'] } }],
-      });
-      setFileHandle(handle);
-      setFileName(handle.name);
 
+    try {
+      setError('');
+      setElapsedTime(0);
       recordedChunksRef.current = [];
-      const recorder = new MediaRecorder(audioStream);
+      
+      const recorder = new MediaRecorder(audioStream, { mimeType: 'audio/webm;codecs=opus' });
       mediaRecorderRef.current = recorder;
 
       recorder.ondataavailable = (event) => {
@@ -162,21 +186,32 @@ export const RecordingModal = ({
       };
 
       recorder.onstop = processAndSave;
+      recorder.onerror = (event) => {
+          console.error("MediaRecorder Error:", event);
+          setError("Ocorreu um erro durante a gravação.");
+          setStatus('error');
+          stopAndReset();
+      }
 
       recorder.start(1000);
       setStatus('recording');
 
+      if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = window.setInterval(() => {
         setElapsedTime(t => {
           const newTime = t + 1;
-          if (isAutoStopEnabled && newTime >= autoStopMinutes * 60) {
+          if (isAutoStopEnabled && autoStopMinutes > 0 && newTime >= autoStopMinutes * 60) {
             handleStop();
           }
           return newTime;
         });
       }, 1000);
+
     } catch (err) {
-      console.log("Gravação cancelada ou erro:", err);
+        console.error("Erro ao iniciar a gravação:", err);
+        const errorMessage = err instanceof Error ? err.message : 'Ocorreu um erro desconhecido.';
+        setError(`Não foi possível iniciar a gravação: ${errorMessage}`);
+        setStatus('error');
     }
   };
 
@@ -184,7 +219,6 @@ export const RecordingModal = ({
     if (mediaRecorderRef.current && (status === 'recording' || status === 'paused')) {
       mediaRecorderRef.current.stop();
       if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
-      setElapsedTime(0);
     }
   };
 
@@ -220,20 +254,18 @@ export const RecordingModal = ({
             <span className={`recording-status ${status}`}>{status.toUpperCase()}</span>
             <div className="recording-timer">{formatRecordingTime(elapsedTime)}</div>
             <RecordingVUMeter analyserNode={analyserNodeRef.current} />
-            {fileName && <div className="file-path-display">Arquivo: {fileName}</div>}
           </div>
 
-          {/* 🔴 Botões sempre visíveis com estilos */}
           <div className="recording-controls">
             {status === 'idle' && (
-              <button className="btn-record" onClick={handleStart}>
+              <button className="btn-record" onClick={handleStart} disabled={!audioStream}>
                 <Icon name="fiber_manual_record" /> Iniciar Gravação
               </button>
             )}
             {status === 'recording' && (
               <>
                 <button className="btn-danger" onClick={handleStop}>
-                  <Icon name="stop" /> Parar Gravação
+                  <Icon name="stop" /> Parar e Salvar
                 </button>
                 <button className="btn-secondary" onClick={handlePause}>
                   <Icon name="pause" /> Pausar
@@ -243,21 +275,28 @@ export const RecordingModal = ({
             {status === 'paused' && (
               <>
                 <button className="btn-danger" onClick={handleStop}>
-                  <Icon name="stop" /> Parar Gravação
+                  <Icon name="stop" /> Parar e Salvar
                 </button>
                 <button className="btn-secondary" onClick={handleResume}>
                   <Icon name="play_arrow" /> Retomar
                 </button>
               </>
             )}
+             {(status === 'saving' || status === 'error') && (
+                <button className="btn-secondary" disabled>
+                   {status === 'saving' && <div className="spinner" style={{width: '20px', height: '20px', border: '3px solid var(--bg-interactive)', borderBottomColor: 'var(--accent-blue)'}}></div>}
+                   {status === 'error' && <Icon name="error" />}
+                   {status === 'saving' ? 'Salvando...' : 'Erro'}
+                </button>
+            )}
           </div>
 
-          <div className="form-group options-section">
+          <div className="form-group options-section" style={{display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '12px'}}>
             <label className="checkbox-label">
               <input type="checkbox" checked={isAutoStopEnabled} onChange={e => setIsAutoStopEnabled(e.target.checked)} />
               Parar automaticamente após
             </label>
-            <input type="number" min="1" value={autoStopMinutes} onChange={e => setAutoStopMinutes(parseInt(e.target.value, 10) || 1)} />
+            <input type="number" min="1" value={autoStopMinutes} onChange={e => setAutoStopMinutes(parseInt(e.target.value, 10) || 1)} disabled={!isAutoStopEnabled} style={{width: '80px'}} />
             <span>minutos</span>
           </div>
 

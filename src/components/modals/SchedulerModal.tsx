@@ -1,11 +1,12 @@
+
 import React, { useState, useMemo, useEffect } from 'react';
-import { SchedulerEvent, LibraryTree, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, EventAction, EventBehavior, FileNode, BlocoComercialInteligenteEvent } from '../../types';
+import { SchedulerEvent, LibraryTree, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, EventAction, EventBehavior, FileNode, BlocoComercialInteligenteEvent, TocarStreamAgendadoEvent } from '../../types';
 import { Icon } from '../Icon';
 import { TimeInput } from './TimeInput';
 import { ConfirmationModal } from './ConfirmationModal';
 import { FileSelectorModal } from './FileSelectorModal';
 import { FolderSelectorModal } from './FolderSelectorModal';
-import { FOLDER_CATEGORIES } from '../../utils';
+import { FOLDER_CATEGORIES, getLocalDateString } from '../../utils';
 
 const weekDays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
@@ -20,6 +21,7 @@ const renderActionName = (action: EventAction) => {
         'voz_brasil': 'Voz do Brasil',
         'tocar_teaser_salvo': 'Tocar Teaser Salvo',
         'bloco_comercial_inteligente': 'Bloco Comercial (Inteligente)',
+        'tocar_stream_agendado': 'Tocar Stream Ao Vivo',
     };
     return names[action] || 'Ação Desconhecida';
 };
@@ -50,7 +52,7 @@ const EventListView = ({ events, onEdit, onDelete, onAddNew }: {
                         <div className="event-list-info">
                             <strong className="event-list-name">{event.name}</strong>
                             <span className="event-list-details">
-                                {event.time} &bull; {event.days.map(d => weekDays[d]).join(', ')}
+                                {event.runDate ? `${event.runDate.split('-').reverse().join('/')} às ${event.time}` : `${event.time} \u2022 ${event.days.map(d => weekDays[d]).join(', ')}`}
                                 {event.repeatInterval && ` (a cada ${event.repeatInterval} min)`}
                             </span>
                         </div>
@@ -113,8 +115,23 @@ const EventFormView = ({
                     </div>
                     <TimeInput label="Horário de Início (HH:MM)" value={currentEvent.time} onChange={(newTime) => onUpdateField('time', newTime)} />
                 </div>
+                
+                <div className="form-row">
+                    <div className="form-group">
+                        <label className="checkbox-label">
+                            <input type="checkbox" checked={!!currentEvent.runDate} onChange={e => onUpdateField('runDate', e.target.checked ? getLocalDateString(new Date()) : undefined)} /> Agendar para data específica
+                        </label>
+                         {currentEvent.runDate && <input type="date" value={currentEvent.runDate} onChange={e => onUpdateField('runDate', e.target.value)} />}
+                    </div>
+                    <div className="form-group">
+                        <label className="checkbox-label">
+                            <input type="checkbox" checked={!!currentEvent.endDate} onChange={e => onUpdateField('endDate', e.target.checked ? getLocalDateString(new Date()) : undefined)} /> Definir data de término
+                        </label>
+                        {currentEvent.endDate && <input type="date" value={currentEvent.endDate} onChange={e => onUpdateField('endDate', e.target.value)} />}
+                    </div>
+                </div>
 
-                <div className="form-group">
+                <div className={`form-group ${currentEvent.runDate ? 'disabled-section' : ''}`}>
                     <label>Dias da Semana</label>
                     <div className="day-selector">
                         {weekDays.map((day, index) => (
@@ -128,6 +145,7 @@ const EventFormView = ({
                 <div className="form-group">
                     <label htmlFor="eventAction">Ação</label>
                     <select id="eventAction" value={currentEvent.action} onChange={e => onUpdateField('action', e.target.value as EventAction)}>
+                        <option value="tocar_stream_agendado">{renderActionName('tocar_stream_agendado')}</option>
                         <option value="bloco_comercial_inteligente">{renderActionName('bloco_comercial_inteligente')}</option>
                         <option value="hora_certa">{renderActionName('hora_certa')}</option>
                         <option value="musica_aleatoria">{renderActionName('musica_aleatoria')}</option>
@@ -139,6 +157,26 @@ const EventFormView = ({
                         <option value="voz_brasil">{renderActionName('voz_brasil')}</option>
                     </select>
                 </div>
+
+                {currentEvent.action === 'tocar_stream_agendado' && (
+                    <div className="form-group repetition-group">
+                        <label>Configurações do Stream</label>
+                        <div className="form-group">
+                            <label>Nome do Stream</label>
+                            <input type="text" value={(currentEvent as TocarStreamAgendadoEvent).streamName || ''} onChange={e => onUpdateField('streamName', e.target.value)} placeholder="Ex: Rádio Cidade Ao Vivo" />
+                        </div>
+                        <div className="form-group">
+                            <label>URL do Stream</label>
+                            <input type="text" value={(currentEvent as TocarStreamAgendadoEvent).streamUrl || ''} onChange={e => onUpdateField('streamUrl', e.target.value)} placeholder="http://servidor.com/stream.mp3" />
+                             <p className="form-hint">Use a URL direta do stream (geralmente termina em .mp3, .aac, .m3u8).</p>
+                        </div>
+                        <div className="form-group">
+                            <label>Duração (Minutos)</label>
+                            <input type="number" min="0" value={(currentEvent as TocarStreamAgendadoEvent).duration || 0} onChange={e => onUpdateField('duration', parseInt(e.target.value) || 0)} />
+                             <p className="form-hint">0 = Contínuo (Infinito). Defina para cortar automaticamente (ex: 60 min para A Voz do Brasil).</p>
+                        </div>
+                    </div>
+                )}
 
                 {currentEvent.action === 'musica_aleatoria' && (
                     <div className="form-group">
@@ -251,7 +289,6 @@ const EventFormView = ({
         </>
     );
 };
-
 export const SchedulerModal = ({ isOpen, onClose, events, onSaveEvent, onDeleteEvent, libraryTree }: {
     isOpen: boolean;
     onClose: () => void;
@@ -308,6 +345,9 @@ export const SchedulerModal = ({ isOpen, onClose, events, onSaveEvent, onDeleteE
                 delete (base as any).teaserName;
                 delete (base as any).teaserContent;
                 delete (base as any).spotCount;
+                delete (base as any).streamName;
+                delete (base as any).streamUrl;
+                delete (base as any).duration;
                 newEvent = base as SchedulerEvent;
 
                 if (newAction === 'musica_aleatoria') (newEvent as MusicaAleatoriaEvent).folderPath = '';
@@ -326,6 +366,11 @@ export const SchedulerModal = ({ isOpen, onClose, events, onSaveEvent, onDeleteE
                     (newEvent as TocarTeaserSalvoEvent).teaserContent = '';
                 }
                 if (newAction === 'bloco_comercial_inteligente') (newEvent as BlocoComercialInteligenteEvent).spotCount = 3;
+                if (newAction === 'tocar_stream_agendado') {
+                    (newEvent as TocarStreamAgendadoEvent).streamName = '';
+                    (newEvent as TocarStreamAgendadoEvent).streamUrl = '';
+                    (newEvent as TocarStreamAgendadoEvent).duration = 0;
+                }
             }
             if (field === 'repeatInterval' && (!value || value <= 0)) {
                 newEvent.repeatInterval = undefined;

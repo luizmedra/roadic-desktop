@@ -1,3 +1,4 @@
+
 import React, { useMemo } from 'react';
 import { SchedulerEvent } from '../types';
 import { Icon } from './Icon';
@@ -40,10 +41,13 @@ export const Header = ({
     onOpenReports,
     onOpenCoPilot,
     onOpenRadioProgram,
-    onOpenRecordingModal,   // <<< NOVA PROP AQUI
+    onOpenRecordingModal,
     onOpenAILogs,
     onOpenCommercialContracts,
     onOpenLibraryManager,
+    onOpenTagsManager, 
+    onOpenAddNote, 
+    onOpenAbout,
     upcomingEventInfo,
     currentProgramName,
     isBroadcasting,
@@ -73,10 +77,13 @@ export const Header = ({
     onOpenReports: () => void;
     onOpenCoPilot: () => void;
     onOpenRadioProgram: () => void;
-    onOpenRecordingModal: () => void;   // <<< TIPO DECLARADO
+    onOpenRecordingModal: () => void;
     onOpenAILogs: () => void;
     onOpenCommercialContracts: () => void;
     onOpenLibraryManager: () => void;
+    onOpenTagsManager: () => void; 
+    onOpenAddNote: () => void; 
+    onOpenAbout: () => void;
     upcomingEventInfo: { event: SchedulerEvent; nextRunTime: Date } | null;
     currentProgramName: string | null;
     isBroadcasting: boolean;
@@ -95,6 +102,11 @@ export const Header = ({
         const secondsUntil = (upcomingEventInfo.nextRunTime.getTime() - time.getTime()) / 1000;
         return secondsUntil > 0 && secondsUntil <= 10;
     }, [upcomingEventInfo, time]);
+
+    const handleAboutClick = () => {
+        console.log("Header: Botão 'Sobre' clicado");
+        onOpenAbout();
+    };
 
     return (
         <header className="app-header">
@@ -127,6 +139,8 @@ export const Header = ({
                      <div className="nav-item-dropdown">
                         <div className="nav-item"><Icon name="apps"/> Utilitários</div>
                         <div className="dropdown-content">
+                            <div className="dropdown-item" onClick={onOpenAddNote}><Icon name="announcement"/> Adicionar Nota / Pause</div>
+                            <div className="dropdown-item" onClick={onOpenTagsManager}><Icon name="label"/> Gerenciar Tags Musicais</div>
                             <div className="dropdown-item" onClick={onOpenCommercialContracts}><Icon name="request_quote"/> Gerenciar Contratos</div>
                             <div className="dropdown-item" onClick={onOpenDSP}><Icon name="equalizer"/> Processamento de Áudio (DSP)</div>
                             <div className="dropdown-item" onClick={onOpenCoPilot}><Icon name="support_agent"/> Co-piloto IA (Conteúdo)</div>
@@ -165,6 +179,7 @@ export const Header = ({
                          <div className="dropdown-content">
                             <div className="dropdown-item" onClick={onOpenOptions}>Opções Gerais</div>
                             <div className="dropdown-item" onClick={onOpenLayoutOptions}>Layout da Interface</div>
+                            <div className="dropdown-item" onClick={handleAboutClick}>Sobre o Roadic Studio</div>
                         </div>
                     </div>
                 </nav>

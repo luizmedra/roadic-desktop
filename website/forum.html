@@ -1,0 +1,208 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Comunidade ROADIC | Fórum Oficial</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <!-- Navbar -->
+    <nav class="navbar">
+        <div class="container nav-container">
+            <div class="logo">ROADIC<span>STUDIO</span></div>
+            <ul class="nav-links">
+                <li><a href="index.html#recursos">Recursos</a></li>
+                <li><a href="index.html#galeria">Interface</a></li>
+                <li><a href="forum.html" class="active">Comunidade</a></li>
+                <li><a href="index.html#precos" class="btn-nav">Comprar</a></li>
+            </ul>
+        </div>
+    </nav>
+
+    <!-- Header do Fórum -->
+    <header class="forum-header">
+        <div class="container">
+            <h1>Central da Comunidade</h1>
+            <p style="color: var(--text-muted); max-width: 600px; margin: 0 auto;">
+                Tire dúvidas, compartilhe presets e aprenda truques avançados com outros usuários do Roadic Studio.
+            </p>
+        </div>
+    </header>
+
+    <div class="container">
+        <div class="forum-layout">
+            
+            <!-- Sidebar Esquerda (Navegação) -->
+            <aside class="forum-sidebar-left">
+                <h3>Navegação</h3>
+                <ul class="sidebar-menu">
+                    <li><a href="#" class="active"><span style="display:flex; align-items:center; gap:10px;"><span class="material-icons-round" style="font-size:18px">forum</span> Geral</span> <span class="badge">124</span></a></li>
+                    <li><a href="#"><span style="display:flex; align-items:center; gap:10px;"><span class="material-icons-round" style="font-size:18px">help</span> Suporte Técnico</span> <span class="badge">45</span></a></li>
+                    <li><a href="#"><span style="display:flex; align-items:center; gap:10px;"><span class="material-icons-round" style="font-size:18px">tips_and_updates</span> Sugestões</span> <span class="badge">12</span></a></li>
+                    <li><a href="#"><span style="display:flex; align-items:center; gap:10px;"><span class="material-icons-round" style="font-size:18px">school</span> Tutoriais</span> <span class="badge">8</span></a></li>
+                </ul>
+
+                <h3 style="margin-top: 30px;">Recursos</h3>
+                <ul class="sidebar-menu">
+                    <li><a href="index.html#videos">Vídeos de Treinamento</a></li>
+                    <li><a href="#">Documentação Oficial</a></li>
+                    <li><a href="#">Baixar Presets de Áudio</a></li>
+                </ul>
+            </aside>
+
+            <!-- Conteúdo Principal (Tópico Aberto) -->
+            <main class="forum-main">
+                
+                <!-- Cabeçalho do Tópico -->
+                <div class="topic-header-card">
+                    <div class="topic-status-icon">
+                        <span class="material-icons-round">mic_external_on</span>
+                    </div>
+                    <div class="topic-info">
+                        <h2>Como configurar o "Ducking" para falar por cima da música?</h2>
+                        <div class="topic-meta">
+                            <span><span class="material-icons-round" style="font-size:16px">folder</span> Suporte Técnico</span>
+                            <span><span class="material-icons-round" style="font-size:16px">schedule</span> Iniciado há 2 horas</span>
+                            <span><span class="material-icons-round" style="font-size:16px">visibility</span> 42 visualizações</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Post 1 (Usuário) -->
+                <div class="forum-post">
+                    <div class="post-author-col">
+                        <div class="post-avatar">C</div>
+                        <div style="display: none; width: 100%;"> <!-- Mobile author view container if needed -->
+                            <span class="author-name">CarlosRadio</span>
+                            <span class="author-role">Membro Novo</span>
+                        </div>
+                    </div>
+                    <div class="post-bubble">
+                        <div class="post-header">
+                            <div>
+                                <span class="author-name">CarlosRadio</span>
+                                <span class="author-role">Membro Novo</span>
+                            </div>
+                            <span class="post-time">Hoje às 14:30</span>
+                        </div>
+                        <div class="post-content">
+                            <p>Olá pessoal, estou testando a versão trial do Roadic.</p>
+                            <p>Eu ativei o microfone, mas quando eu falo, a música não abaixa o volume automaticamente. Eu preciso configurar alguma coisa no painel de "Opções"?</p>
+                            <p>Meu microfone é um USB padrão.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Post 2 (Admin) -->
+                <div class="forum-post">
+                    <div class="post-author-col">
+                        <div class="post-avatar admin">R</div>
+                    </div>
+                    <div class="post-bubble" style="border-color: rgba(245, 158, 11, 0.3);">
+                        <div class="post-header">
+                            <div>
+                                <span class="author-name" style="color: var(--accent);">Equipe Roadic</span>
+                                <span class="author-role admin">Administrador</span>
+                            </div>
+                            <span class="post-time">Hoje às 14:45</span>
+                        </div>
+                        <div class="post-content">
+                            <p>Olá Carlos! Seja bem-vindo.</p>
+                            <p>Sim, o recurso de <strong>Ducking</strong> precisa ser ativado. Siga estes passos:</p>
+                            <ol style="margin-left: 20px; margin-bottom: 15px;">
+                                <li>No painel central, localize a área "Controle de Microfone".</li>
+                                <li>Marque a caixa <strong>"Ducking"</strong>.</li>
+                                <li>Se quiser ajustar o quanto o volume abaixa, vá em <em>Opções > Opções Gerais > Volume do Ducking</em>.</li>
+                            </ol>
+                            <p>Isso deve resolver! Qualquer outra dúvida, estamos por aqui.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Editor de Resposta Rico (Fake) -->
+                <div class="rich-editor">
+                    <div class="editor-toolbar">
+                        <button class="tool-btn" title="Negrito"><span class="material-icons-round" style="font-size:18px">format_bold</span></button>
+                        <button class="tool-btn" title="Itálico"><span class="material-icons-round" style="font-size:18px">format_italic</span></button>
+                        <button class="tool-btn" title="Sublinhado"><span class="material-icons-round" style="font-size:18px">format_underlined</span></button>
+                        <div style="width: 1px; height: 16px; background: rgba(255,255,255,0.1); margin: 0 5px;"></div>
+                        <button class="tool-btn" title="Lista"><span class="material-icons-round" style="font-size:18px">format_list_bulleted</span></button>
+                        <button class="tool-btn" title="Link"><span class="material-icons-round" style="font-size:18px">link</span></button>
+                        <button class="tool-btn" title="Imagem"><span class="material-icons-round" style="font-size:18px">image</span></button>
+                    </div>
+                    <textarea class="rich-textarea" placeholder="Escreva sua resposta aqui..."></textarea>
+                    <div class="editor-footer">
+                        <button class="btn-post">Publicar Resposta</button>
+                    </div>
+                </div>
+
+            </main>
+
+            <!-- Sidebar Direita (Login) -->
+            <aside class="forum-sidebar-right">
+                <div class="sidebar-card">
+                    <h4>Entrar na Comunidade</h4>
+                    
+                    <button class="brand-btn btn-google">
+                        <svg class="brand-icon" viewBox="0 0 24 24"><path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/><path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/><path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/><path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/></svg>
+                        Entrar com Google
+                    </button>
+                    
+                    <button class="brand-btn btn-facebook">
+                        <svg class="brand-icon" viewBox="0 0 24 24" fill="white"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg>
+                        Entrar com Facebook
+                    </button>
+
+                    <div class="login-divider">ou</div>
+
+                    <button class="brand-btn btn-email-auth">
+                        <span class="material-icons-round">email</span>
+                        Entrar com E-mail
+                    </button>
+
+                    <p style="text-align:center; font-size:12px; margin-top:15px; color:var(--text-muted);">
+                        Não tem conta? <a href="#" style="color:var(--primary); font-weight:600;">Cadastre-se</a>
+                    </p>
+                </div>
+
+                <div class="sidebar-card">
+                    <h4>Estatísticas do Fórum</h4>
+                    <ul class="stats-list">
+                        <li><span>Membros</span> <strong>342</strong></li>
+                        <li><span>Tópicos</span> <strong>89</strong></li>
+                        <li><span>Mensagens</span> <strong>1.2k</strong></li>
+                        <li><span>Online Agora</span> <strong style="color:var(--success);">14</strong></li>
+                    </ul>
+                </div>
+            </aside>
+
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer>
+        <div class="container footer-content">
+            <div class="footer-brand">
+                <h3>ROADIC STUDIO</h3>
+                <p>Automação de rádio reinventada para a era digital.</p>
+            </div>
+            <div class="footer-links">
+                <a href="mailto:roadic@roadicstudio.com.br">roadic@roadicstudio.com.br</a>
+                <a href="#">Termos de Uso</a>
+                <a href="#">Privacidade</a>
+            </div>
+        </div>
+        <div class="container copyright">
+            <p>&copy; 2025 Roadic Studio. Todos os direitos reservados.</p>
+        </div>
+    </footer>
+
+</body>
+</html>

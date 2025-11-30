@@ -15,14 +15,20 @@ export default defineConfig({
     outDir: 'dist',
     assetsDir: 'assets',
     sourcemap: false,
+    // Aumenta o limite de aviso para 1000kB (1MB) pois é um app Desktop local
+    chunkSizeWarningLimit: 1000, 
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, 'index.html')
       },
       output: {
         manualChunks: {
-          vendor: ['react', 'react-dom'],
-          utils: ['idb']
+          // Separa o React em um arquivo próprio
+          'react-vendor': ['react', 'react-dom'],
+          // Separa a biblioteca de IA do Google (geralmente pesada)
+          'genai-vendor': ['@google/genai'],
+          // Separa utilitários menores
+          'utils-vendor': ['idb', 'lamejs']
         }
       }
     },

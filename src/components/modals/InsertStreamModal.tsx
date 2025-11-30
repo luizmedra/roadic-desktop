@@ -1,24 +1,27 @@
+
 import React, { useState, useEffect } from 'react';
 import { Icon } from '../Icon';
 
 export const InsertStreamModal = ({ isOpen, onClose, onInsert }: {
     isOpen: boolean;
     onClose: () => void;
-    onInsert: (name: string, url: string) => void;
+    onInsert: (name: string, url: string, duration: number) => void;
 }) => {
     const [name, setName] = useState('');
     const [url, setUrl] = useState('');
+    const [duration, setDuration] = useState(0);
 
     useEffect(() => {
         if (isOpen) {
             setName('Rádio Ao Vivo');
             setUrl('');
+            setDuration(0);
         }
     }, [isOpen]);
 
     const handleInsert = () => {
         if (name.trim() && url.trim()) {
-            onInsert(name.trim(), url.trim());
+            onInsert(name.trim(), url.trim(), duration);
             onClose();
         }
     };
@@ -52,6 +55,18 @@ export const InsertStreamModal = ({ isOpen, onClose, onInsert }: {
                             onChange={(e) => setUrl(e.target.value)}
                             placeholder="https://servidor.com/stream.mp3"
                         />
+                         <p className="form-hint">Suporta MP3, AAC, HLS (.m3u8)</p>
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="streamDuration">Duração (Minutos)</label>
+                        <input
+                            id="streamDuration"
+                            type="number"
+                            min="0"
+                            value={duration}
+                            onChange={(e) => setDuration(parseInt(e.target.value) || 0)}
+                        />
+                        <p className="form-hint">0 para contínuo (até parar manualmente).</p>
                     </div>
                 </div>
                 <div className="modal-footer">

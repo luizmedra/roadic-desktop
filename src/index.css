@@ -852,35 +852,15 @@ button:disabled, input:disabled, select:disabled {
     opacity: 0.6;
     color: var(--text-tertiary);
 }
-.offline-item > details > summary:hover {
-    background-color: var(--bg-primary);
+.offline-item > summary {
+    cursor: not-allowed !important;
+}
+.offline-item > summary:hover {
+    background-color: transparent !important;
 }
 .offline-item span {
     text-decoration: line-through;
     text-decoration-color: var(--accent-red);
-}
-
-.btn-reconnect {
-    margin-left: auto;
-    background-color: var(--accent-blue);
-    color: white;
-    border: none;
-    border-radius: 4px;
-    padding: 2px 8px;
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    opacity: 1; /* Override parent opacity */
-    transition: background-color 0.2s;
-}
-.btn-reconnect:hover {
-    background-color: #60a5fa; /* Lighter blue */
-}
-.btn-reconnect .material-symbols-outlined {
-    font-size: 14px;
 }
 
 
@@ -1179,7 +1159,7 @@ button:disabled, input:disabled, select:disabled {
     color: #a855f7;
 }
 
-/* NOVO: Destaque para a próxima música a tocar, com estilo mais incisivo e prioridade correta */
+/* NOVO: Destaque para a próxima música a tocar */
 .playlist-item.next-to-play {
     background-color: rgba(96, 165, 250, 0.15); /* Fundo azul claro sutil mas visível */
     border-left: 3px solid #60a5fa; /* Borda azul clara bem definida */
@@ -1190,9 +1170,37 @@ button:disabled, input:disabled, select:disabled {
     border-left-color: #93c5fd; /* Borda um pouco mais clara no hover */
 }
 
+
 .playlist-item.stream-item .track-play-icon {
     color: var(--accent-pink);
 }
+
+/* =====================================================
+ *  NOVO: Estilo para Itens de NOTA (Comando/Aviso)
+ *  Cor: Âmbar/Laranja (Atenção)
+ * ===================================================== */
+.playlist-item.note-item {
+    background-color: rgba(245, 158, 11, 0.15); /* Baseado em --accent-yellow-border-light */
+    border-left-color: #F59E0B;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.playlist-item.note-item .track-play-icon {
+    color: #F59E0B;
+}
+
+.playlist-item.note-item:hover {
+    background-color: rgba(245, 158, 11, 0.25);
+}
+
+/* Se estiver tocando (highlight ativo), mantém a cor de "playing" mas com indicação */
+.playlist-item.note-item.playing {
+    background-color: var(--global-playing-bg);
+    border-left-color: #F59E0B; /* Mantém a borda laranja para identificar que é nota */
+    color: #FBBF24; /* Texto amarelado */
+}
+
 
 .playlist-item.drop-target::before {
     content: '';
@@ -1278,110 +1286,6 @@ button:disabled, input:disabled, select:disabled {
     70% { transform: scale(1); box-shadow: 0 0 0 5px rgba(255, 255, 255, 0); }
     100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
 }
-
-.mic-device-selectors {
-    display: flex;
-    gap: 12px;
-    flex-grow: 1;
-    min-width: 0; /* Allows flex items to shrink below their content size */
-}
-
-/* Custom Select Component for Mic Controls */
-.custom-select-wrapper {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-}
-
-.custom-select-trigger {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    background-color: var(--bg-primary);
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    padding: 8px;
-    cursor: pointer;
-    text-align: left;
-    transition: all 0.2s;
-}
-
-.custom-select-trigger:not(:disabled):hover {
-    border-color: var(--accent-blue);
-}
-
-.custom-select-trigger:disabled {
-    background-color: var(--bg-interactive);
-}
-
-.custom-select-trigger .material-symbols-outlined {
-    color: var(--text-secondary);
-    flex-shrink: 0;
-}
-
-.custom-select-value {
-    flex-grow: 1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--text-primary);
-}
-
-.custom-select-arrow {
-    margin-left: auto;
-    transition: transform 0.2s;
-}
-
-.custom-select-wrapper[aria-expanded="true"] .custom-select-arrow,
-.custom-select-trigger[aria-expanded="true"] .custom-select-arrow {
-    transform: rotate(180deg);
-}
-
-.custom-select-options {
-    position: absolute;
-    bottom: 100%; /* Opens upwards */
-    left: 0;
-    margin-bottom: 4px; /* Space between trigger and options */
-    background-color: var(--bg-tertiary);
-    border: 1px solid var(--border-color);
-    border-radius: 6px;
-    box-shadow: 0 -4px 12px rgba(0,0,0,0.2);
-    z-index: 100;
-    list-style: none;
-    padding: 4px;
-    max-height: 200px;
-    overflow-y: auto;
-    min-width: 100%; /* Be at least as wide as the trigger */
-    width: max-content; /* Expand to fit the widest option */
-    max-width: 350px; /* But don't get too wide */
-}
-
-.custom-select-option {
-    padding: 8px 12px;
-    cursor: pointer;
-    border-radius: 4px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.custom-select-option:not(.disabled):hover {
-    background-color: var(--accent-blue);
-    color: white;
-}
-
-.custom-select-option.selected {
-    background-color: var(--accent-blue);
-    color: white;
-    font-weight: 600;
-}
-
-.custom-select-option.disabled {
-    color: var(--text-tertiary);
-    cursor: not-allowed;
-}
-
 
 .mic-options-toggles {
     display: flex;
@@ -1772,8 +1676,6 @@ button:disabled, input:disabled, select:disabled {
 .form-group textarea {
     min-height: 100px;
     resize: vertical;
-    word-break: break-word; /* prevent overflow of long words */
-    white-space: pre-wrap; /* respect newlines and wrap text */
 }
 
 .form-row .form-group input[type="number"] { width: 100%; }
@@ -1811,36 +1713,17 @@ button:disabled, input:disabled, select:disabled {
     transition: filter 0.2s;
 }
 .modal-footer button:hover:not(:disabled) { filter: brightness(1.15); }
-
-/* --- General Button Styles --- */
-.btn-primary, .modal-footer .btn-confirm {
-    background-color: var(--accent-blue);
-    color: white;
+.modal-footer .btn-cancel { background-color: var(--bg-interactive); color: var(--text-primary); }
+.modal-footer .btn-confirm { background-color: var(--accent-blue); color: white; }
+.modal-footer .btn-confirm:hover:not(:disabled) {
+    background-color: var(--accent-blue); /* keep it blue */
 }
-.btn-secondary, .modal-footer .btn-cancel {
-    background-color: var(--bg-interactive);
-    color: var(--text-primary);
-}
-.btn-danger, .modal-footer .btn-confirm-delete {
+.modal-footer .btn-confirm-delete {
     background-color: var(--accent-red);
     color: white;
 }
-
-/* --- DEFINITIVE FIX FOR THE BUTTON --- */
-.co-pilot-modal-body .btn-confirm:not(:disabled),
-.modal-footer .btn-confirm:not(:disabled) {
-    background-color: var(--accent-blue) !important;
-    color: white !important;
-    opacity: 1 !important;
-}
-
-.co-pilot-modal-body .btn-confirm:disabled,
-.modal-footer .btn-confirm:disabled {
-    background-color: var(--bg-interactive) !important;
-    color: var(--text-tertiary) !important;
-    opacity: 0.8 !important;
-    cursor: not-allowed !important;
-    filter: none !important;
+.modal-footer .btn-confirm-delete:hover:not(:disabled) {
+    background-color: var(--accent-red);
 }
 
 
@@ -3129,6 +3012,15 @@ details.options-section > summary::-webkit-details-marker {
     word-break: break-word; /* FIX: Prevent text overflow */
 }
 
+/* DEFINITIVE FIX: Style the Co-Pilot search button correctly. */
+.co-pilot-modal-body .btn-confirm {
+    background-color: var(--accent-blue);
+    color: white;
+}
+.co-pilot-modal-body .btn-confirm:hover:not(:disabled) {
+    filter: brightness(1.15);
+}
+
 /* AI LOGS MODAL */
 .ai-logs-modal-body {
     max-height: 60vh;
@@ -3296,4 +3188,496 @@ input[type="range"].vertical-slider::-webkit-slider-thumb {
     background-color: var(--accent-green);
     border-radius: 3px;
     transition: width 0.5s ease-in-out;
+}
+/* Recording Modal */
+.recording-modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    align-items: center;
+}
+.recording-display {
+    width: 100%;
+    background: var(--bg-primary);
+    padding: 20px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    text-align: center;
+}
+.recording-status {
+    font-size: 16px;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 16px;
+    color: white;
+}
+.recording-status.idle { background-color: var(--bg-interactive); }
+.recording-status.recording { background-color: var(--accent-red); animation: pulse 1.5s infinite; }
+.recording-status.paused { background-color: var(--accent-yellow-border-dark); }
+.recording-status.saving { background-color: var(--accent-blue); }
+.recording-status.error { background-color: #ff8a80; color: black; }
+
+.recording-timer {
+    font-family: monospace;
+    font-size: 48px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin: 16px 0;
+}
+.file-path-display {
+    font-size: 12px;
+    color: var(--text-tertiary);
+    margin-top: 12px;
+    word-break: break-all;
+}
+
+.recording-controls {
+    display: flex;
+    gap: 12px;
+}
+.recording-controls button {
+    padding: 12px 24px;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.btn-record {
+    background-color: var(--accent-red);
+    color: white;
+}
+.btn-danger {
+    background-color: var(--accent-pink);
+    color: white;
+}
+.btn-secondary {
+    background-color: var(--bg-interactive);
+}
+.loading-overlay {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(13, 27, 42, 0.8);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    gap: 16px;
+    color: var(--text-primary);
+}
+
+.loading-overlay .spinner {
+    width: 48px;
+    height: 48px;
+    border: 5px solid var(--bg-interactive);
+    border-bottom-color: var(--accent-blue);
+    border-radius: 50%;
+    display: inline-block;
+    box-sizing: border-box;
+    animation: rotation 1s linear infinite;
+}
+
+/* ===============================================================
+ * VU METER & UI FIXES (October 2025 Update)
+ * =============================================================== */
+
+/* FIX: Restores the themed background for the CoPilot search bar, as requested. */
+.co-pilot-modal-body .library-search .search-input {
+    background-color: var(--bg-tertiary);
+    border-color: var(--border-color);
+}
+
+ /* NEW: Master VU Panel (PGM Output) */
+.master-vu-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.master-vu-panel h3 {
+    display: none;
+    font-size: 8px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-align: center;
+    text-transform: uppercase;
+    margin: 0;
+    padding: 0;
+    line-height: 1;
+}
+
+.master-vu-panel .vu-meter-container canvas {
+    height: 30px;
+}
+
+/* MODIFIED: Mic Controls Panel */
+/* The device selectors are moved to the Options modal. This space is now for the Mic VU meter. */
+.mic-controls-panel .mic-device-selectors {
+    display: none;
+}
+
+.mic-controls-panel .vu-meter-wrapper {
+    flex-grow: 1; /* DEFINITIVE FIX: Restore flex-grow */
+    min-width: 0; /* Important for flex-grow to work properly */
+    display: flex;
+    align-items: center;
+}
+.mic-controls-panel .vu-meter-container {
+    flex-grow: 1; /* DEFINITIVE FIX: Allow this container to grow */
+    padding: 0 12px; /* Add some spacing around the mic VU */
+}
+.mic-controls-panel .vu-meter-container canvas {
+    height: 20px;
+    width: 100%; /* DEFINITIVE FIX: Make canvas flexible */
+}
+/* ===============================================================
+ * FIX AJUSTADO: Mantém tudo na mesma linha do MIC, sem quebrar layout
+ * =============================================================== */
+
+ .mic-controls-panel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 12px;              /* 🔧 ajusta a altura geral do painel */
+    min-height: 46px;               /* 🔧 garante altura visual estável */
+    flex-shrink: 0;
+    background-color: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    margin: 0;
+}
+
+/* Área do VU e INF */
+.mic-controls-panel .vu-meter-wrapper {
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    width: 200px;                   /* 🔧 controla o comprimento do VU */
+    min-width: 180px;
+}
+
+/* Container interno do VU */
+.mic-controls-panel .vu-meter-container {
+    flex: 1;
+    padding: 0 10px;
+    display: flex;
+    align-items: stretch;           /* 🔧 faz o VU ocupar toda a altura */
+}
+
+/* Canvas do VU (barra de nível) */
+.mic-controls-panel .vu-meter-container canvas {
+    height: 100%;                   /* 🔧 cresce conforme a altura do painel */
+    width: 100%;
+}
+
+/* Label “INF dB” */
+.vu-db-label {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--text-secondary);
+    width: 50px;
+    text-align: right;
+    margin-left: 6px;               /* 🔧 pequeno espaço entre VU e texto */
+}
+
+/* Grupo de toggles */
+.mic-controls-panel .mic-options-toggles {
+    display: flex;
+    gap: 16px;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+/* ===============================================================
+ * MASTER VU PANEL – VERSÃO ESTÚDIO PRO (sem alterar o conceito)
+ * =============================================================== */
+
+/* Transição suave de redimensionamento */
+.master-vu-panel .vu-meter-container canvas {
+    transition: height 0.25s ease-in-out, width 0.25s ease-in-out;
+}
+
+/* Ajuste padrão (mantém seu visual atual) */
+.master-vu-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.master-vu-panel .vu-meter-container {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+
+.master-vu-panel .vu-meter-container canvas {
+    height: 20px; /* mesmo valor atual */
+    flex-grow: 1;
+}
+
+/* Label de nível (INF, -3, etc.) */
+.master-vu-panel .vu-db-label {
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--text-secondary);
+    text-align: right;
+    width: 48px;
+    flex-shrink: 0;
+}
+
+/* ===============================================================
+ * Responsividade discreta – sem alterar o design
+ * =============================================================== */
+@media (min-width: 1600px) {
+    .master-vu-panel .vu-meter-container canvas {
+        height: 8px; /* ligeiro aumento em telas grandes */
+    }
+
+    .master-vu-panel .vu-db-label {
+        font-size: 13px;
+        width: 52px;
+    }
+}
+
+@media (max-width: 1366px) {
+    .master-vu-panel .vu-meter-container canvas {
+        height: 20px; /* sutil redução em telas pequenas */
+    }
+
+    .master-vu-panel .vu-db-label {
+        font-size: 11px;
+        width: 44px;
+    }
+}
+
+/* ===============================================================
+ * FLOATING TOOL WINDOW STYLES (New)
+ * =============================================================== */
+
+.floating-tool-window {
+    position: fixed;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-secondary);
+    z-index: 1000; /* Below overlays but above standard content */
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    overflow: hidden;
+    /* Removing default modal centering/sizing */
+    transform: none !important;
+    margin: 0;
+    max-width: none;
+}
+
+.floating-tool-window .modal-header {
+    cursor: move; /* Drag indicator */
+    background-color: var(--bg-tertiary);
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border-color);
+    margin-bottom: 0; /* Remove default margin */
+}
+
+.floating-tool-window .modal-header h3 {
+    font-size: 16px; /* Slightly smaller header */
+}
+
+.floating-tool-window .resize-handle {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 20px;
+    height: 20px;
+    background-color: transparent;
+    cursor: nwse-resize;
+    z-index: 1010;
+}
+
+/* Visual indicator for resize handle */
+.floating-tool-window .resize-handle::after {
+    content: '';
+    position: absolute;
+    bottom: 4px;
+    right: 4px;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 0 0 8px 8px;
+    border-color: transparent transparent var(--text-tertiary) transparent;
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.floating-tool-window:hover .resize-handle::after {
+    opacity: 1;
+    border-color: transparent transparent var(--accent-blue) transparent;
+}
+
+.window-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.window-control-btn {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    transition: all 0.2s;
+}
+
+.window-control-btn:hover {
+    background-color: var(--bg-interactive);
+    color: var(--text-primary);
+}
+
+.window-control-btn.close:hover {
+    background-color: rgba(220, 38, 38, 0.2);
+    color: var(--accent-red);
+}
+
+/* ================================
+ * CLOCK EDITOR STYLES
+ * ================================ */
+.clock-editor-container {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.clock-form-panel {
+    overflow-y: auto;
+    padding-right: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.clock-visual-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--bg-primary);
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    padding: 20px;
+}
+
+.clock-svg {
+    width: 100%;
+    max-width: 400px;
+    height: auto;
+    filter: drop-shadow(0 4px 6px rgba(0,0,0,0.3));
+}
+
+.clock-wedge {
+    stroke: var(--bg-primary);
+    stroke-width: 1px;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.2s;
+    transform-origin: center;
+}
+
+.clock-wedge:hover {
+    opacity: 0.8;
+    transform: scale(1.02);
+}
+
+.clock-wedge.selected {
+    stroke: var(--text-primary);
+    stroke-width: 2px;
+    opacity: 1;
+    filter: brightness(1.2);
+}
+
+.clock-minute-marker {
+    font-size: 4px;
+    fill: var(--text-secondary);
+    text-anchor: middle;
+    dominant-baseline: middle;
+    pointer-events: none;
+}
+
+.clock-segment-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.clock-segment-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    background-color: var(--bg-primary);
+    padding: 8px 12px;
+    border-radius: 4px;
+    border: 1px solid var(--border-color);
+}
+
+.segment-time {
+    font-family: monospace;
+    font-size: 12px;
+    color: var(--text-secondary);
+    background-color: var(--bg-tertiary);
+    padding: 2px 4px;
+    border-radius: 4px;
+}
+
+.segment-color-indicator {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.segment-details {
+    flex-grow: 1;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* =====================================================
+ *  NOVO: Estilo para Itens de NOTA (Comando/Aviso)
+ *  Cor: Âmbar/Laranja (Atenção)
+ * ===================================================== */
+.playlist-item.note-item {
+    background-color: rgba(245, 158, 11, 0.15); /* Baseado em --accent-yellow-border-light */
+    border-left-color: #F59E0B;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.playlist-item.note-item .track-play-icon {
+    color: #F59E0B;
+}
+
+.playlist-item.note-item:hover {
+    background-color: rgba(245, 158, 11, 0.25);
+}
+
+/* Se estiver tocando (highlight ativo), mantém a cor de "playing" mas com indicação */
+.playlist-item.note-item.playing {
+    background-color: var(--global-playing-bg);
+    border-left-color: #F59E0B; /* Mantém a borda laranja para identificar que é nota */
+    color: #FBBF24; /* Texto amarelado */
 }

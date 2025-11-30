@@ -1,5 +1,7 @@
+
 // SOLUÇÃO DEFINITIVA - Player.tsx
-// O streaming JÁ funciona. Este código resolve APENAS a reprodução web.
+// A lógica de Proxy e reprodução está centralizada no App.tsx (função playTrack).
+// Este componente foca apenas na interface do usuário.
 
 import React, { useRef, useState, useLayoutEffect, useEffect } from 'react';
 import { PlaylistItem } from '../types';
@@ -125,7 +127,7 @@ const Player = ({
 
   const progressPercentage = isVozBrasilActive
     ? ((VOZ_DO_BRASIL_DURATION_SECONDS - vozBrasilRemainingTime) / VOZ_DO_BRASIL_DURATION_SECONDS) * 100
-    : (currentTrack?.isStream ? 100 : (currentTime / duration) * 100 || 0);
+    : (currentTrack?.isStream ? 100 : (isFinite(duration) && duration > 0 ? (currentTime / duration) * 100 : 0));
 
   return (
     <div className="player-controls">

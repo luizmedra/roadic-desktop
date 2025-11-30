@@ -1,14 +1,40 @@
-// FIX: Import React to bring React.Dispatch and other types into scope.
-import React, { useState, useEffect, useCallback } from 'react';
-import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent, MusicSubcategories, FileNode, BlocoComercialInteligenteEvent } from './types';
-import { findNodeByPath, flattenFolder, getAudioDuration, formatDuration, normPath, VIGNETTE_CATEGORIES } from './utils';
+
+// src/hooks.ts
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { SchedulerEvent, LibraryTree, PlaylistItem, CarregarPlaylistEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarTeaserSalvoEvent, BlocoComercialEvent, MusicSubcategories, FileNode, BlocoComercialInteligenteEvent, TocarStreamAgendadoEvent } from './types';
+import { findNodeByPath, flattenFolder, formatDuration, normPath, VIGNETTE_CATEGORIES, getLocalDateString } from './utils';
 
 // --- SCHEDULER ENGINE ---
 const getAllRunsForDay = (event: SchedulerEvent, date: Date): Date[] => {
     const runs: Date[] = [];
-    if (!event.enabled || !event.days.includes(date.getDay())) {
+    if (!event.enabled) {
         return runs;
     }
+
+    // Lógica para data de término
+    if (event.endDate) {
+        const [y, m, d] = event.endDate.split('-').map(Number);
+        const endDate = new Date(y, m - 1, d);
+        endDate.setHours(23, 59, 59, 999); // Final do dia
+        if (date > endDate) {
+            return runs; // Evento expirou
+        }
+    }
+
+    // Lógica para data específica (ignora dias da semana)
+    if (event.runDate) {
+        const [y, m, d] = event.runDate.split('-').map(Number);
+        const eventDate = new Date(y, m - 1, d);
+        if (date.getFullYear() !== eventDate.getFullYear() || date.getMonth() !== eventDate.getMonth() || date.getDate() !== eventDate.getDate()) {
+            return runs; // Não é o dia deste evento
+        }
+    } else {
+        // Lógica normal de dias da semana
+        if (!event.days.includes(date.getDay())) {
+            return runs;
+        }
+    }
+
 
     const [eventHour, eventMinute] = event.time.split(':').map(Number);
     const eventStartTimeOnDate = new Date(date);
@@ -30,8 +56,7 @@ const getAllRunsForDay = (event: SchedulerEvent, date: Date): Date[] => {
     
     const yesterday = new Date(date);
     yesterday.setDate(date.getDate() - 1);
-    // Only consider continuation if the event is NOT strictTime
-    const wasActiveYesterday = !event.strictTime && event.days.includes(yesterday.getDay());
+    const wasActiveYesterday = !event.strictTime && (event.runDate ? false : event.days.includes(yesterday.getDay()));
 
 
     if (wasActiveYesterday) {
@@ -71,6 +96,7 @@ export const useScheduler = ({
     currentTrackIndex,
     isPlaying,
     handleStop,
+    handleNextTrack, // ADDED
     setAutoPlay,
     setCurrentTrackIndex,
     schedulerLastRan,
@@ -83,25 +109,14 @@ export const useScheduler = ({
     currentTrackIndex: number;
     isPlaying: boolean;
     handleStop: () => void;
+    handleNextTrack: (isManualSkip: boolean) => Promise<void>; // ADDED
     setAutoPlay: React.Dispatch<React.SetStateAction<boolean>>;
     setCurrentTrackIndex: React.Dispatch<React.SetStateAction<number>>;
     schedulerLastRan: Record<string, number>;
     setSchedulerLastRan: React.Dispatch<React.SetStateAction<Record<string, number>>>;
 }) => {
     const [upcomingEventInfo, setUpcomingEventInfo] = useState<{ event: SchedulerEvent; nextRunTime: Date } | null>(null);
-
-    const findCategoryForPath = useCallback((path: string): string | null => {
-        const normalizedPath = normPath(path);
-        for (const [category, rootNodes] of Object.entries(libraryTree)) {
-            const nodesToCheck: FileNode[] = Array.isArray(rootNodes) ? rootNodes : Object.values(rootNodes as MusicSubcategories).flat();
-            for (const rootNode of nodesToCheck) {
-                if (normalizedPath.startsWith(normPath(rootNode.path))) {
-                    return category;
-                }
-            }
-        }
-        return null;
-    }, [libraryTree]);
+    const lastTickTimestampRef = useRef<number>(Date.now());
 
     const findNextUpcomingEvent = useCallback((now: Date) => {
         let closestEvent: SchedulerEvent | null = null;
@@ -149,6 +164,7 @@ export const useScheduler = ({
             items.push({
                 id: `evt_placeholder_${e.id}_${triggerTime.getTime()}`, name: name, duration: 0, formattedDuration: '00:00',
                 path: `event_placeholder_${e.id}`, type: 'event_placeholder', event: e, runTime: triggerTime, transient: true,
+                isOffline: false, // Explicitly Online
             });
         } else if (e.action === 'bloco_comercial') {
             const eventData = e as BlocoComercialEvent;
@@ -157,6 +173,7 @@ export const useScheduler = ({
                 name: `[BLOCO COMERCIAL] ${eventData.playlistName}`,
                 duration: 0, formattedDuration: '00:00', path: `event_placeholder_${e.id}`,
                 type: 'bloco_comercial_placeholder', event: e, runTime: triggerTime, transient: true,
+                isOffline: false, // Explicitly Online
             });
         } else if (e.action === 'bloco_comercial_inteligente') {
             const eventData = e as BlocoComercialInteligenteEvent;
@@ -170,6 +187,7 @@ export const useScheduler = ({
                 event: e,
                 runTime: triggerTime,
                 transient: true,
+                isOffline: false, // Explicitly Online
             });
         } else if (e.action === 'musica_aleatoria') {
             items.push({
@@ -182,6 +200,7 @@ export const useScheduler = ({
                 event: e,
                 runTime: triggerTime,
                 transient: true,
+                isOffline: false, // Explicitly Online
             });
         } else if (e.action === 'tocar_audio_selecionado') {
              items.push({
@@ -194,16 +213,19 @@ export const useScheduler = ({
                 event: e,
                 runTime: triggerTime,
                 transient: true,
+                isOffline: false, // Explicitly Online
             });
-        } else if (e.action === 'hora_certa' || e.action === 'temperatura' || e.action === 'voz_brasil') {
+        } else if (e.action === 'hora_certa' || e.action === 'temperatura' || e.action === 'voz_brasil' || e.action === 'tocar_stream_agendado') {
             let name = '[EVENTO]';
             if (e.action === 'hora_certa') name = '[HORA CERTA]';
             if (e.action === 'temperatura') name = '[TEMPERATURA]';
             if (e.action === 'voz_brasil') name = '[VOZ DO BRASIL]';
+            if (e.action === 'tocar_stream_agendado') name = `[STREAM] ${(e as TocarStreamAgendadoEvent).streamName}`;
             items.push({
                 id: `evt_placeholder_${e.id}_${triggerTime.getTime()}`, name: name, duration: 0,
                 formattedDuration: '00:00', path: `event_placeholder_${e.id}`, type: 'event_placeholder', event: e, runTime: triggerTime,
                 transient: true,
+                isOffline: false, // Explicitly Online
             });
         }
         return items;
@@ -217,122 +239,71 @@ export const useScheduler = ({
         )).flat();
         
         if (allActionItems.length === 0) return;
-    
-        const batchBehavior = eventRuns.some(run => run.event.behavior === 'interrupt') ? 'interrupt' : 'wait';
         
-        if (batchBehavior === 'interrupt') {
-            if (isPlaying) handleStop();
-    
-            const isInterruptAndClear = eventRuns.some(run => 
-                run.event.action === 'carregar_playlist' && 
-                (run.event as CarregarPlaylistEvent).loadBehavior === 'clear'
-            );
-            
-            setPlaylist(prev => {
-                const newPlaylist = isInterruptAndClear 
-                    ? allActionItems 
-                    : [...allActionItems, ...prev]; 
-                return newPlaylist;
-            });
-            
-            setCurrentTrackIndex(0);
-            setAutoPlay(true);
-            return;
-        }
-        
-        // --- From here on, it's 'wait' behavior ---
-        
+        // Check if any of the events require immediate interruption (e.g., Voz do Brasil, Hora Certa)
+        const shouldInterrupt = eventRuns.some(run => run.event.behavior === 'interrupt');
+
         setPlaylist(prev => {
             const newPlaylist = [...prev];
             
-            // Find the last index of a pending event placeholder or a transient item that hasn't been played yet.
-            let lastPendingEventIndex = -1;
-            for (let i = newPlaylist.length - 1; i > currentTrackIndex; i--) {
-                const item = newPlaylist[i];
-                if (item.type === 'event_placeholder' || item.type === 'bloco_comercial_placeholder' || item.transient) {
-                    lastPendingEventIndex = i;
-                    break;
-                }
-            }
-            
-            // If we found a pending event, insert after it. Otherwise, insert after the current track.
-            const insertIndex = lastPendingEventIndex > -1
-                ? lastPendingEventIndex + 1
-                : (currentTrackIndex === -1 ? 0 : currentTrackIndex + 1);
+            // Insert IMMEDIATELY after the current track to ensure it plays next.
+            const insertIndex = currentTrackIndex === -1 ? 0 : currentTrackIndex + 1;
             
             newPlaylist.splice(insertIndex, 0, ...allActionItems);
             return newPlaylist;
         });
     
+        // If the player is stopped, start playing the newly added event.
         if (currentTrackIndex === -1 && allActionItems.length > 0) {
             setCurrentTrackIndex(0);
             setAutoPlay(true);
+        } 
+        // If we need to interrupt, force skip to the next track (which we just inserted)
+        else if (shouldInterrupt && isPlaying) {
+            console.log("[Scheduler] Interrupção imediata detectada (Voz do Brasil/Hora Certa). Cortando música atual.");
+            
+            // Pequeno delay para garantir que o estado da playlist atualizou
+            setTimeout(() => {
+                handleNextTrack(true);
+            }, 50);
         }
         
-    }, [createEventItems, isPlaying, currentTrackIndex, handleStop, setPlaylist, setCurrentTrackIndex, setAutoPlay]);
+    }, [createEventItems, currentTrackIndex, setPlaylist, setCurrentTrackIndex, setAutoPlay, isPlaying, handleNextTrack]);
 
 
     useEffect(() => {
         const schedulerTick = () => {
             const now = new Date();
+            const lastTickTime = lastTickTimestampRef.current;
+            lastTickTimestampRef.current = now.getTime();
     
             findNextUpcomingEvent(now);
     
-            const dueRuns: { event: SchedulerEvent; runTime: Date; originalIndex: number }[] = [];
-            const latestRunsToMark = new Map<string, number>();
-
+            const dueRunsToExecute: { event: SchedulerEvent; runTime: Date; originalIndex: number }[] = [];
+            
             events.forEach((event, index) => {
                 if (!event.enabled) return;
-
-                // Check today and yesterday to handle missed events after restart
-                for (let i = 0; i >= -1; i--) {
-                    const dateToCheck = new Date(now);
-                    dateToCheck.setDate(now.getDate() + i);
-                    
-                    const runsForDay = getAllRunsForDay(event, dateToCheck);
-                    const lastRunMinute = schedulerLastRan[event.id];
-
-                    for (const run of runsForDay) {
-                        if (run <= now) {
-                            const runMinuteFloored = Math.floor(run.getTime() / 60000);
-                            if (!lastRunMinute || lastRunMinute < runMinuteFloored) {
-                                // This is a due, un-run event.
-                                
-                                // Always mark it to prevent re-triggering. Find the latest one.
-                                const existingMark = latestRunsToMark.get(event.id);
-                                if (!existingMark || existingMark < runMinuteFloored) {
-                                    latestRunsToMark.set(event.id, runMinuteFloored);
-                                }
-
-                                // Only execute if it's recent (e.g., within the last 5 minutes)
-                                const minutesAgo = (now.getTime() - run.getTime()) / 60000;
-                                if (minutesAgo < 5) {
-                                    dueRuns.push({ event, runTime: run, originalIndex: index });
-                                } else {
-                                    console.log(`[Scheduler] Skipping stale event: "${event.name}" scheduled for ${run.toLocaleTimeString()}`);
-                                }
-                            }
-                        }
-                    }
+                
+                // Get all possible runs for today
+                const allPossibleRuns = getAllRunsForDay(event, now);
+    
+                // Find runs that should have triggered between the last tick and now.
+                // This is a stable way to prevent both missed and premature triggers.
+                const triggeredRuns = allPossibleRuns.filter(run => {
+                    const runTime = run.getTime();
+                    return runTime > lastTickTime && runTime <= now.getTime();
+                });
+    
+                if (triggeredRuns.length > 0) {
+                    // If multiple runs were missed (e.g., computer was asleep), trigger only the most recent one.
+                    const mostRecentDueRun = triggeredRuns.sort((a, b) => b.getTime() - a.getTime())[0];
+                    dueRunsToExecute.push({ event, runTime: mostRecentDueRun, originalIndex: index });
                 }
             });
-
-            // Update the last run time for all due events (both executed and skipped)
-            if (latestRunsToMark.size > 0) {
-                setSchedulerLastRan(prev => {
-                    const updated = { ...prev };
-                    for (const [id, minute] of latestRunsToMark.entries()) {
-                        if (!updated[id] || updated[id] < minute) {
-                            updated[id] = minute;
-                        }
-                    }
-                    return updated;
-                });
-            }
-
-            // Execute only the recent due runs
-            if (dueRuns.length > 0) {
-                const sortedRuns = dueRuns.sort((a, b) => {
+    
+            if (dueRunsToExecute.length > 0) {
+                // Sort by time, then by original order to maintain consistency
+                const sortedRuns = dueRunsToExecute.sort((a, b) => {
                     const timeDiff = a.runTime.getTime() - b.runTime.getTime();
                     if (timeDiff !== 0) return timeDiff;
                     return a.originalIndex - b.originalIndex;
@@ -343,15 +314,14 @@ export const useScheduler = ({
         };
     
         const intervalId = setInterval(schedulerTick, 1000);
-        schedulerTick(); // Initial run
     
         return () => clearInterval(intervalId);
-    }, [events, findNextUpcomingEvent, handleTriggerEventsBatch, schedulerLastRan, setSchedulerLastRan]);
+    }, [events, findNextUpcomingEvent, handleTriggerEventsBatch]);
 
     return { upcomingEventInfo };
 };
 
-export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string }) => {
+export const useHeaderInfo = ({ openWeatherApiKey, manualLocation }: { openWeatherApiKey: string, manualLocation?: string }) => {
     const isApiKeyMissing = !openWeatherApiKey;
 
     const [location, setLocation] = useState(() =>
@@ -360,29 +330,57 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
     const [weather, setWeather] = useState('');
     const [time, setTime] = useState(new Date());
 
+    // REF PARA RASTREAR LOCALIZAÇÃO MANUAL E PREVENIR SOBRESCRITA
+    // Mantém o valor mais recente da localização manual para acesso dentro de callbacks assíncronos
+    const manualLocationRef = useRef(manualLocation);
+
+    useEffect(() => {
+        manualLocationRef.current = manualLocation;
+    }, [manualLocation]);
+
     useEffect(() => {
         const timerId = setInterval(() => setTime(new Date()), 1000);
         return () => clearInterval(timerId);
     }, []);
 
-    const fetchWeatherAndLocation = useCallback(async (latitude: number, longitude: number) => {
+    const fetchWeatherAndLocation = useCallback(async (query: string | { lat: number, lon: number }) => {
         if (!openWeatherApiKey) return;
 
         setLocation('Buscando dados...');
         setWeather('');
         
         try {
-            const url = `https://api.openweathermap.org/data/2.5/weather?lat=${latitude}&lon=${longitude}&appid=${openWeatherApiKey}&units=metric&lang=pt_br`;
+            let url = '';
+            
+            if (typeof query === 'string') {
+                // Busca por cidade (Manual)
+                url = `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(query)}&appid=${openWeatherApiKey}&units=metric&lang=pt_br`;
+            } else {
+                // Busca por coordenadas (Automático)
+                url = `https://api.openweathermap.org/data/2.5/weather?lat=${query.lat}&lon=${query.lon}&appid=${openWeatherApiKey}&units=metric&lang=pt_br`;
+            }
+
             const response = await fetch(url);
 
             if (!response.ok) {
                 if (response.status === 401) {
                     throw new Error('Chave de API OpenWeatherMap inválida');
                 }
+                if (response.status === 404) {
+                    throw new Error('Cidade não encontrada');
+                }
                 throw new Error(`Erro de comunicação: ${response.statusText}`);
             }
 
             const data = await response.json();
+            
+            // VERIFICAÇÃO DE PRIORIDADE FINAL
+            // Se estávamos fazendo uma busca automática (coord), mas nesse meio tempo
+            // uma localização manual foi carregada/definida, ignoramos o resultado automático.
+            if (typeof query !== 'string' && manualLocationRef.current && manualLocationRef.current.trim() !== '') {
+                console.log("[Location] Busca automática ignorada pois localização manual está ativa.");
+                return;
+            }
             
             if (data && data.name && data.main && typeof data.main.temp === 'number') {
                 setLocation(data.name);
@@ -392,6 +390,10 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
             }
         } catch (error) {
             console.error("Erro ao buscar informações de clima:", error);
+            
+            // Se falhar e tiver manual, não mostra erro genérico se possível
+            if (typeof query !== 'string' && manualLocationRef.current) return;
+
             const message = error instanceof Error ? error.message : 'Erro de comunicação';
             setLocation(message);
             setWeather('');
@@ -399,6 +401,11 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
     }, [openWeatherApiKey]);
 
     const fetchLocationByIP = useCallback(async () => {
+        // CHECAGEM DE PRIORIDADE INICIAL
+        if (manualLocationRef.current && manualLocationRef.current.trim() !== '') {
+            return;
+        }
+
         setLocation('Buscando por IP...');
         try {
             const response = await fetch('https://get.geojs.io/v1/ip/geo.json');
@@ -407,12 +414,19 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
             }
             const data = await response.json();
 
+            // CHECAGEM DE PRIORIDADE PÓS-FETCH (Pode ter mudado enquanto baixava)
+            if (manualLocationRef.current && manualLocationRef.current.trim() !== '') {
+                return;
+            }
+
             if (data.latitude && data.longitude) {
-                await fetchWeatherAndLocation(parseFloat(data.latitude), parseFloat(data.longitude));
+                await fetchWeatherAndLocation({ lat: parseFloat(data.latitude), lon: parseFloat(data.longitude) });
             } else {
                 throw new Error('Resposta de geolocalização por IP inválida.');
             }
         } catch (error) {
+            if (manualLocationRef.current) return; // Ignora erro se manual já assumiu
+
             console.error("Erro ao buscar localização por IP:", error);
             setLocation("Localização indisponível");
             setWeather('');
@@ -426,6 +440,14 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
             return;
         }
 
+        // PRIORIDADE 1: Localização Manual
+        // Se existir, usamos ela e ignoramos o resto.
+        if (manualLocation && manualLocation.trim()) {
+            fetchWeatherAndLocation(manualLocation);
+            return;
+        }
+
+        // PRIORIDADE 2: Geolocalização do Navegador
         setLocation('Buscando local...');
         setWeather('');
 
@@ -443,21 +465,25 @@ export const useHeaderInfo = ({ openWeatherApiKey }: { openWeatherApiKey: string
 
         navigator.geolocation.getCurrentPosition(
             (position) => {
-                fetchWeatherAndLocation(position.coords.latitude, position.coords.longitude);
+                // Checa se manual foi setado durante a espera do GPS
+                if (manualLocationRef.current) return;
+                fetchWeatherAndLocation({ lat: position.coords.latitude, lon: position.coords.longitude });
             },
             (error) => {
+                 if (manualLocationRef.current) return;
                  console.warn(`Geolocation failed with code ${error.code}, message: "${error.message}". Falling back to IP lookup.`);
                  fetchLocationByIP();
             },
             options
         );
-    }, [isApiKeyMissing, fetchWeatherAndLocation, fetchLocationByIP]);
+    }, [isApiKeyMissing, fetchWeatherAndLocation, fetchLocationByIP, manualLocation]);
 
     useEffect(() => {
         refreshLocation();
-    }, [openWeatherApiKey, refreshLocation]);
+    }, [openWeatherApiKey, refreshLocation, manualLocation]); // manualLocation como dependência garante atualização quando carrega do DB
     
     const formattedDate = time.toLocaleDateString('pt-BR');
     const formattedTime = time.toLocaleTimeString('pt-BR');
 
     return { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation };
+};

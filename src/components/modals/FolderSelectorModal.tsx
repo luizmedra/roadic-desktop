@@ -1,10 +1,57 @@
 // src/components/modals/FolderSelectorModal.tsx
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { FileNode, LibraryTree } from '../../types';
 import { Icon } from '../Icon';
 
-// FIX: Changed the component definition to React.FC to correctly handle the 'key' prop in lists.
+// Hook para janela arrastável (local para evitar dependências circulares/complexas)
+const useLocalDraggable = (initialX: number, initialY: number) => {
+    const [position, setPosition] = useState({ x: initialX, y: initialY });
+    const isDraggingRef = useRef(false);
+    const offsetRef = useRef({ x: 0, y: 0 });
+
+    const onMouseDown = (e: React.MouseEvent) => {
+        const target = e.target as HTMLElement;
+        if (target.closest('button') || target.closest('input') || target.closest('.close-button')) return;
+
+        isDraggingRef.current = true;
+        const rect = (e.currentTarget.closest('.floating-tool-window') as HTMLElement).getBoundingClientRect();
+        offsetRef.current = {
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+        };
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'move';
+    };
+
+    useEffect(() => {
+        const onMouseMove = (e: MouseEvent) => {
+            if (!isDraggingRef.current) return;
+            e.preventDefault();
+            setPosition({
+                x: e.clientX - offsetRef.current.x,
+                y: e.clientY - offsetRef.current.y,
+            });
+        };
+
+        const onMouseUp = () => {
+            isDraggingRef.current = false;
+            document.body.style.userSelect = '';
+            document.body.style.cursor = '';
+        };
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+
+        return () => {
+            document.removeEventListener('mousemove', onMouseMove);
+            document.removeEventListener('mouseup', onMouseUp);
+        };
+    }, []);
+
+    return { position, onMouseDown };
+};
+
 interface FolderNodeProps {
     node: FileNode;
     onToggleSelect: (path: string) => void;
@@ -12,7 +59,6 @@ interface FolderNodeProps {
     allowMultiple: boolean;
 }
 
-// Recursive component to render the folder tree
 const FolderNode: React.FC<FolderNodeProps> = ({
     node,
     onToggleSelect,
@@ -22,14 +68,12 @@ const FolderNode: React.FC<FolderNodeProps> = ({
     const [isOpen, setIsOpen] = useState(false);
 
     if (node.type === 'file' || node.isOffline) {
-        return null; // This modal only selects folders and online folders
+        return null;
     }
     
-    // Check if any child is a folder to determine if it should be expandable
     const hasChildFolders = node.children?.some(child => child.type === 'folder');
 
     const handleSummaryClick = (e: React.MouseEvent) => {
-        // Only toggle details if there are child folders to show
         if (!hasChildFolders) {
             e.preventDefault();
         }
@@ -45,7 +89,7 @@ const FolderNode: React.FC<FolderNodeProps> = ({
                             name="folder-selector"
                             checked={selectedPaths.has(node.path)}
                             onChange={() => onToggleSelect(node.path)}
-                            onClick={(e) => e.stopPropagation()} // Prevent details toggle
+                            onClick={(e) => e.stopPropagation()} 
                             style={{ marginRight: '10px' }}
                         />
                         <Icon name={isOpen && hasChildFolders ? "folder_open" : "folder"} />
@@ -60,9 +104,6 @@ const FolderNode: React.FC<FolderNodeProps> = ({
                                 node={child}
                                 onToggleSelect={onToggleSelect}
                                 selectedPaths={selectedPaths}
-                                // --- ESTA ERA A LINHA COM O BUG ---
-                                // A propriedade `allowMultiple` não estava sendo passada para os filhos.
-                                // --- CORREÇÃO DEFINITIVA APLICADA AQUI ---
                                 allowMultiple={allowMultiple}
                             />
                         ))}
@@ -93,12 +134,20 @@ export const FolderSelectorModal = ({
     allowedCategories: string[];
 }) => {
     const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set(initialSelectedPaths));
+    
+    // Positioning logic: Align to the RIGHT side, slightly offset from the Generator
+    const initialX = typeof window !== 'undefined' ? Math.max(100, window.innerWidth - 480) : 100;
+    const { position, onMouseDown } = useLocalDraggable(initialX, 120);
 
     useEffect(() => {
         if (isOpen) {
+            // CORREÇÃO: Só atualiza o estado inicial quando o modal ABRE.
+            // Isso previne que re-renderizações do componente pai (que podem passar um novo array [])
+            // limpem a seleção do usuário enquanto ele ainda está escolhendo.
             setSelectedPaths(new Set(initialSelectedPaths));
         }
-    }, [isOpen]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen]); 
 
     const handleToggleSelect = (path: string) => {
         if (allowMultiple) {
@@ -110,6 +159,7 @@ export const FolderSelectorModal = ({
             }
             setSelectedPaths(newSelected);
         } else {
+            // Modo de seleção única (Vinhetas): Substitui completamente a seleção anterior
             setSelectedPaths(new Set([path]));
         }
     };
@@ -127,7 +177,6 @@ export const FolderSelectorModal = ({
                 if (Array.isArray(categoryContent)) {
                     newTree[category] = categoryContent.filter(node => node.type === 'folder');
                 } else {
-                    // Handle MusicSubcategories
                     const filteredSubcategories: { [key: string]: FileNode[] } = {};
                     for (const subcategory in categoryContent) {
                         const folders = categoryContent[subcategory].filter(node => node.type === 'folder');
@@ -147,74 +196,90 @@ export const FolderSelectorModal = ({
     if (!isOpen) return null;
 
     return (
-        <div className="modal-overlay" onClick={onClose}>
-            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-                <div className="modal-header">
-                    <h3><Icon name="folder_open" /> {title}</h3>
-                    <button onClick={onClose} className="close-button" aria-label="Fechar"><Icon name="close" /></button>
-                </div>
-                <div className="file-selector-body">
-                    {Object.keys(filteredTree).length > 0 ? (
-                        <ul className="file-selector-list">
-                             {Object.entries(filteredTree)
-                                .sort(([catA], [catB]) => catA.localeCompare(catB))
-                                .map(([category, content]) => (
-                                     <li key={category} className="library-category">
-                                         <details>
-                                            <summary className="category-summary">
-                                                <Icon name="topic" className="category-icon" />
-                                                <span>{category}</span>
-                                            </summary>
-                                            <ul>
-                                                {Array.isArray(content)
-                                                    ? content.map(node => (
-                                                        <FolderNode
-                                                            key={node.path}
-                                                            node={node}
-                                                            onToggleSelect={handleToggleSelect}
-                                                            selectedPaths={selectedPaths}
-                                                            allowMultiple={allowMultiple}
-                                                        />
-                                                     ))
-                                                    : Object.entries(content)
-                                                        .sort(([subA], [subB]) => subA.localeCompare(subB))
-                                                        .map(([subcategory, nodes]) => (
-                                                            <li key={subcategory} className="file-selector-item folder-item">
-                                                                <details>
-                                                                    <summary>
-                                                                        <Icon name="folder_special" />
-                                                                        <span>{subcategory}</span>
-                                                                    </summary>
-                                                                    <ul>
-                                                                        {nodes.map(node => (
-                                                                            <FolderNode
-                                                                                key={node.path}
-                                                                                node={node}
-                                                                                onToggleSelect={handleToggleSelect}
-                                                                                selectedPaths={selectedPaths}
-                                                                                allowMultiple={allowMultiple}
-                                                                            />
-                                                                        ))}
-                                                                    </ul>
-                                                                </details>
-                                                            </li>
-                                                        ))
-                                                }
-                                            </ul>
-                                         </details>
-                                     </li>
-                                ))}
-                        </ul>
-                    ) : (
-                        <p className="empty-folder-list">Nenhuma pasta disponível nas categorias permitidas.</p>
-                    )}
-                </div>
-                <div className="modal-footer">
-                    <button className="btn-cancel" onClick={onClose}>Cancelar</button>
-                    <button className="btn-confirm" onClick={handleConfirm} disabled={selectedPaths.size === 0}>
-                        Confirmar
-                    </button>
-                </div>
+        <div 
+            className="modal-content floating-tool-window" 
+            style={{
+                position: 'fixed',
+                top: `${position.y}px`,
+                left: `${position.x}px`,
+                width: '450px',
+                height: '500px',
+                zIndex: 1002, // Superior ao Gerador (1000) e Co-pilot (1001)
+                display: 'flex',
+                flexDirection: 'column',
+                boxShadow: '0 15px 40px rgba(0,0,0,0.6)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+        >
+            <div 
+                className="modal-header" 
+                onMouseDown={onMouseDown}
+                style={{ cursor: 'move', userSelect: 'none', backgroundColor: 'var(--bg-tertiary)' }}
+            >
+                <h3><Icon name="folder_open" /> {title}</h3>
+                <button onClick={onClose} className="close-button" aria-label="Fechar"><Icon name="close" /></button>
+            </div>
+            <div className="file-selector-body" style={{ flexGrow: 1, overflowY: 'auto', padding: '12px' }}>
+                {Object.keys(filteredTree).length > 0 ? (
+                    <ul className="file-selector-list">
+                            {Object.entries(filteredTree)
+                            .sort(([catA], [catB]) => catA.localeCompare(catB))
+                            .map(([category, content]) => (
+                                    <li key={category} className="library-category">
+                                        <details open>
+                                        <summary className="category-summary">
+                                            <Icon name="topic" className="category-icon" />
+                                            <span>{category}</span>
+                                        </summary>
+                                        <ul>
+                                            {Array.isArray(content)
+                                                ? content.map(node => (
+                                                    <FolderNode
+                                                        key={node.path}
+                                                        node={node}
+                                                        onToggleSelect={handleToggleSelect}
+                                                        selectedPaths={selectedPaths}
+                                                        allowMultiple={allowMultiple}
+                                                    />
+                                                    ))
+                                                : Object.entries(content)
+                                                    .sort(([subA], [subB]) => subA.localeCompare(subB))
+                                                    .map(([subcategory, nodes]) => (
+                                                        <li key={subcategory} className="file-selector-item folder-item">
+                                                            <details>
+                                                                <summary>
+                                                                    <Icon name="folder_special" />
+                                                                    <span>{subcategory}</span>
+                                                                </summary>
+                                                                <ul>
+                                                                    {nodes.map(node => (
+                                                                        <FolderNode
+                                                                            key={node.path}
+                                                                            node={node}
+                                                                            onToggleSelect={handleToggleSelect}
+                                                                            selectedPaths={selectedPaths}
+                                                                            allowMultiple={allowMultiple}
+                                                                        />
+                                                                    ))}
+                                                                </ul>
+                                                            </details>
+                                                        </li>
+                                                    ))
+                                            }
+                                        </ul>
+                                        </details>
+                                    </li>
+                            ))}
+                    </ul>
+                ) : (
+                    <p className="empty-folder-list">Nenhuma pasta disponível nas categorias permitidas.</p>
+                )}
+            </div>
+            <div className="modal-footer" style={{ backgroundColor: 'var(--bg-secondary)', marginTop: 0 }}>
+                <button className="btn-cancel" onClick={onClose}>Cancelar</button>
+                <button className="btn-confirm" onClick={handleConfirm} disabled={selectedPaths.size === 0}>
+                    Confirmar
+                </button>
             </div>
         </div>
     );

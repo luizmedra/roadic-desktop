@@ -1,3 +1,4 @@
+
 import React, { useState } from 'react';
 import { Encoder, ServerType } from '../../types';
 import { Icon } from '../Icon';
@@ -57,9 +58,8 @@ export const EncoderEditorModal = ({
                          <div className="form-group">
                             <label>Tipo de Servidor</label>
                              <select value={encoder.serverType} onChange={e => handleUpdateField('serverType', e.target.value as ServerType)}>
-                                 <option value="icecast2">Icecast 2</option>
-                                 <option value="shoutcast1">SHOUTcast v1</option>
-                                 <option value="shoutcast2">SHOUTcast v2</option>
+                                 <option value="icecast2">Icecast 2 (Recomendado)</option>
+                                 {/* Shoutcast removido temporariamente para estabilidade do lançamento */}
                              </select>
                         </div>
                         <div className="form-group">
@@ -85,12 +85,12 @@ export const EncoderEditorModal = ({
                      </div>
                       <div className="form-row">
                          <div className="form-group flex-1">
-                             <label>{encoder.serverType === 'shoutcast1' ? 'Senha' : 'Senha do Usuário "source"'}</label>
+                             <label>Senha do Usuário "source"</label>
                             <input type="password" value={encoder.password} onChange={e => handleUpdateField('password', e.target.value)} />
                          </div>
                          <div className="form-group flex-1">
-                            <label>{encoder.serverType === 'icecast2' ? 'Ponto de Montagem' : 'Stream ID'}</label>
-                            <input type="text" value={encoder.mountOrSid} onChange={e => handleUpdateField('mountOrSid', e.target.value)} placeholder={encoder.serverType === 'icecast2' ? '/live' : '1'} />
+                            <label>Ponto de Montagem</label>
+                            <input type="text" value={encoder.mountOrSid} onChange={e => handleUpdateField('mountOrSid', e.target.value)} placeholder="/live" />
                          </div>
                      </div>
                      <div className="form-group">

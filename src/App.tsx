@@ -1,7 +1,8 @@
+
 import React, { useState, useRef, useEffect, useCallback, useLayoutEffect, useMemo } from 'react';
 
-import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent } from './types';
-import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, buildTreeFromHandle, stripFileObjects, extractMetadataFromPath, getTitleFromFileName, getArtistsFromString, getLocalDateString } from './utils';
+import { PlaylistItem, LibraryTree, SchedulerEvent, Encoder, FadeSettings, TeaserConfig, ConfirmationState, ContextMenuState, FileNode, CartPadType, CarregarPlaylistEvent, BlocoComercialEvent, TocarTeaserSalvoEvent, TickerModule, TickerItem, RepetitionRules, LayoutMode, MusicSubcategories, PlaybackLogEntry, CoPilotModalConfig, RadioProgram, DSPSettings, CommercialContract, BlocoComercialInteligenteEvent, MusicaAleatoriaEvent, TocarAudioSelecionadoEvent, TocarStreamAgendadoEvent, MusicTag, LicenseData } from './types';
+import { normPath, getAudioDuration, VIGNETTE_CATEGORIES, findNodeByPath, flattenFolder, formatDuration, VOZ_DO_BRASIL_STREAM_URLS, VOZ_DO_BRASIL_DURATION_SECONDS, CARTWALL_KEYS, CARTWALL_COLORS, AUDIO_EXTENSIONS, FOLDER_CATEGORIES, stripFileObjects, extractMetadataFromPath, getTitleFromFileName, getArtistsFromString, getLocalDateString, detectCuePoints, normalizeText } from './utils';
 import { useScheduler, useHeaderInfo } from './hooks';
 import * as db from './db';
 
@@ -36,21 +37,29 @@ import { AILogsModal } from './components/modals/AILogsModal';
 import { DSPModal } from './components/modals/DSPModal';
 import { CommercialContractModal } from './components/modals/CommercialContractModal';
 import { RecordingModal } from './components/modals/RecordingModal';
+import { VUMeter } from './components/modals/VUMeter';
+import { TagsManagerModal } from './components/modals/TagsManagerModal';
+import { FileTagEditorModal } from './components/modals/FileTagEditorModal';
+import { BulkTagEditorModal } from './components/modals/BulkTagEditorModal';
+import { AddNoteModal } from './components/modals/AddNoteModal';
+import { LicenseModal } from './components/modals/LicenseModal';
+import { AboutModal } from './components/modals/AboutModal';
+import { UpdateModal } from './components/modals/UpdateModal';
 
 
 // --- Library Manager Modal Component ---
 const LibraryManagerModal = ({
     isOpen,
     onClose,
-    categorizedHandles,
+    categorizedPaths,
     onAddFolder,
     onRemoveFolder,
 } : {
     isOpen: boolean,
     onClose: () => void,
-    categorizedHandles: Map<string, FileSystemDirectoryHandle[]>,
+    categorizedPaths: Map<string, string[]>,
     onAddFolder: (category: string) => Promise<void>,
-    onRemoveFolder: (category: string, handle: FileSystemDirectoryHandle) => Promise<void>,
+    onRemoveFolder: (category: string, path: string) => Promise<void>,
 }) => {
     if (!isOpen) return null;
 
@@ -64,7 +73,7 @@ const LibraryManagerModal = ({
                 <div className="library-manager-body">
                     <ul className="library-manager-list">
                         {FOLDER_CATEGORIES.map(category => {
-                            const handles = categorizedHandles.get(category) || [];
+                            const paths = categorizedPaths.get(category) || [];
                             return (
                                 <li key={category} className="library-manager-item">
                                     <div className="item-header">
@@ -73,12 +82,12 @@ const LibraryManagerModal = ({
                                             <Icon name="add" style={{ fontSize: '18px' }}/> Adicionar Pasta
                                         </button>
                                     </div>
-                                    {handles.length > 0 ? (
+                                    {paths.length > 0 ? (
                                         <ul className="connected-folder-list">
-                                            {handles.map(handle => (
-                                                <li key={handle.name} className="connected-folder-item">
-                                                    <span className="folder-path" title={handle.name}>{handle.name}</span>
-                                                    <button className="btn-remove-folder" onClick={() => onRemoveFolder(category, handle)}>
+                                            {paths.map(path => (
+                                                <li key={path} className="connected-folder-item">
+                                                    <span className="folder-path" title={path}>{path}</span>
+                                                    <button className="btn-remove-folder" onClick={() => onRemoveFolder(category, path)}>
                                                         <Icon name="close" style={{ fontSize: '16px' }}/> Remover
                                                     </button>
                                                 </li>
@@ -131,21 +140,70 @@ const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 const toFileURL = (filePath: string): string | null => {
     if (!filePath || typeof filePath !== 'string') return null;
     if (typeof window !== 'undefined' && (window as any).electron) {
-        return `file://${filePath}`;
+        const normalizedPath = filePath.replace(/\\/g, '/');
+        return `file:///${normalizedPath}`;
     }
     return null;
+};
+
+const getDurationFromPath = (path: string): Promise<number> => {
+    return new Promise((resolve) => {
+        if (!path) return resolve(0);
+        try {
+            if (path.startsWith('http://') || path.startsWith('https://')) {
+                 const audio = document.createElement('audio');
+                 audio.preload = 'metadata';
+                 const cleanup = () => {
+                    audio.onloadedmetadata = null;
+                    audio.onerror = null;
+                    audio.src = '';
+                 };
+                 audio.onloadedmetadata = () => {
+                    resolve(isFinite(audio.duration) ? audio.duration : Infinity); 
+                    cleanup();
+                 };
+                 audio.onerror = () => {
+                    resolve(Infinity); 
+                    cleanup();
+                 };
+                 audio.src = path;
+                 return;
+            }
+
+            const url = toFileURL(path);
+            if (!url) return resolve(0);
+            const audio = document.createElement('audio');
+            audio.preload = 'metadata';
+            const cleanup = () => {
+                audio.onloadedmetadata = null;
+                audio.onerror = null;
+                audio.src = '';
+            };
+            audio.onloadedmetadata = () => {
+                resolve(isFinite(audio.duration) ? audio.duration : 0);
+                cleanup();
+            };
+            audio.onerror = () => {
+                console.warn(`Error loading metadata for duration from path: ${path}`);
+                resolve(0);
+                cleanup();
+            };
+            audio.src = url;
+        } catch {
+            resolve(0);
+        }
+    });
 };
 
 
 export const App = () => {
     const [isLoading, setIsLoading] = useState(true);
-    // NOVO: Flag para previnir salvamento de dados caso o carregamento inicial falhe.
     const [isLoadSuccessful, setIsLoadSuccessful] = useState(false);
     const [libraryLoadError, setLibraryLoadError] = useState<Error | null>(null);
     const [activeTheme, setActiveTheme] = useState('dark-theme');
     const [layoutMode, setLayoutMode] = useState<LayoutMode>('default');
     const [libraryTree, setLibraryTree] = useState<LibraryTree>({});
-    const [categorizedHandles, setCategorizedHandles] = useState<Map<string, FileSystemDirectoryHandle[]>>(new Map());
+    const [categorizedPaths, setCategorizedPaths] = useState<Map<string, string[]>>(new Map());
     const [playlist, setPlaylist] = useState<PlaylistItem[]>([]);
     const [currentTrackIndex, setCurrentTrackIndex] = useState(-1);
     const [isPlaying, setIsPlaying] = useState(false);
@@ -155,6 +213,8 @@ export const App = () => {
     const [autoPlay, setAutoPlay] = useState(false);
     const [repeatMode, setRepeatMode] = useState<'off' | 'one' | 'all'>('off');
     const [playedTracks, setPlayedTracks] = useState<Set<string>>(new Set());
+    const [license, setLicense] = useState<LicenseData | null>(null); // NOVO
+    const [isLicenseChecked, setIsLicenseChecked] = useState(false); // NOVO
     
     // Modal States
     const [isVignetteModalOpen, setIsVignetteModalOpen] = useState(false);
@@ -178,25 +238,46 @@ export const App = () => {
     const [isDSPModalOpen, setIsDSPModalOpen] = useState(false);
     const [isCommercialContractModalOpen, setIsCommercialContractModalOpen] = useState(false);
     const [isRecordingModalOpen, setIsRecordingModalOpen] = useState(false);
+    const [isTagsManagerOpen, setIsTagsManagerOpen] = useState(false);
+    const [isAddNoteModalOpen, setIsAddNoteModalOpen] = useState(false); 
+    const [isAboutModalOpen, setIsAboutModalOpen] = useState(false); 
+    
+    // Update Modal State
+    const [updateMessage, setUpdateMessage] = useState<{type: string, text?: string} | null>(null);
+    const [updateProgress, setUpdateProgress] = useState<any>(null);
+    const [isUpdateModalOpen, setIsUpdateModalOpen] = useState(false);
+
+    // Tag Editor State
+    const [isFileTagEditorOpen, setIsFileTagEditorOpen] = useState(false);
+    const [tagEditorTarget, setTagEditorTarget] = useState<{path: string, name: string} | null>(null);
+    // Bulk Tag Editor State
+    const [isBulkTagEditorOpen, setIsBulkTagEditorOpen] = useState(false);
+    const [bulkTagTargets, setBulkTagTargets] = useState<string[]>([]);
+
+    // Global Tags Map for Library
+    const [fileTagsMap, setFileTagsMap] = useState<Map<string, MusicTag[]>>(new Map());
 
     // Data and Config States
     const [schedulerEvents, setSchedulerEvents] = useState<SchedulerEvent[]>([]);
     const [schedulerLastRan, setSchedulerLastRan] = useState<Record<string, number>>({});
     const [encoders, setEncoders] = useState<Encoder[]>([]);
     const [openWeatherApiKey, setOpenWeatherApiKey] = useState('646c68dc178a72ff1dc7582ad7ab94cd');
+    const [manualLocation, setManualLocation] = useState('');
     const [geminiApiKey, setGeminiApiKey] = useState('');
     const [exchangeRateApiKey, setExchangeRateApiKey] = useState('');
+    
     const [fadeSettings, setFadeSettings] = useState<FadeSettings>({ 
         enabled: true, 
         overlap: 6, 
         fadeOut: 3, 
         minDuration: 15,
-        smartTransitionBySilence: true,
-        jingleSilenceThreshold: -40,
-        maxSilenceDuration: 2.0,
+        smartTransitionBySilence: true, 
+        jingleSilenceThreshold: -40,    
+        maxSilenceDuration: 0.5,        
         emergencyFadeOut: 1.5,
-        jingleAnalysisWindow: 10,
+        jingleAnalysisWindow: 15,       
     });
+
     const [dspSettings, setDspSettings] = useState<DSPSettings>(DEFAULT_DSP_SETTINGS);
     const [repetitionRules, setRepetitionRules] = useState<RepetitionRules>({
         enabled: false,
@@ -210,7 +291,7 @@ export const App = () => {
     });
     const [cartPads, setCartPads] = useState<CartPadType[]>(() =>
         Array.from({ length: 16 }, (_, i) => ({
-            num: i + 1, key: CARTWALL_KEYS[i] || '', name: `Pad ${i + 1}`, file: null, path: null, isPlaying: false,
+            num: i + 1, key: CARTWALL_KEYS[i] || '', name: `Pad ${i + 1}`, path: null, isPlaying: false,
             totalDuration: 0, currentTime: 0, color: CARTWALL_COLORS[i % CARTWALL_COLORS.length], isOffline: false,
         }))
     );
@@ -219,7 +300,6 @@ export const App = () => {
     // UI Interaction States
     const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
     const [confirmation, setConfirmation] = useState<ConfirmationState | null>(null);
-    // *** SOLUÇÃO DEFINITIVA: O estado do menu aberto é movido para cá ***
     const [openMenu, setOpenMenu] = useState<string | null>(null);
 
     // Ticker State
@@ -237,6 +317,7 @@ export const App = () => {
     const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
     const [selectedInput, setSelectedInput] = useState<string>('');
     const [selectedOutput, setSelectedOutput] = useState<string>('');
+    const [selectedCueOutput, setSelectedCueOutput] = useState<string>('');
     const [monitoringEnabled, setMonitoringEnabled] = useState(true);
     const [duckingEnabled, setDuckingEnabled] = useState(true);
     const [compressorEnabled, setCompressorEnabled] = useState(true);
@@ -254,7 +335,6 @@ export const App = () => {
     const [radioPrograms, setRadioPrograms] = useState<RadioProgram[]>([]);
     const [commercialContracts, setCommercialContracts] = useState<CommercialContract[]>([]);
     const [currentProgramName, setCurrentProgramName] = useState<string | null>(null);
-    // NOVO: Estado para evitar condição de corrida na resolução de eventos
     const [isResolvingEvent, setIsResolvingEvent] = useState(false);
 
     const currentTrack = playlist[currentTrackIndex] || null;
@@ -272,7 +352,6 @@ export const App = () => {
     const playerPathRefA = useRef<string | null>(null);
     const playerPathRefB = useRef<string | null>(null);
     const activePlayerRef = useRef<'a' | 'b'>('a');
-    // FIX: Renamed to isChangingTrackRef and will be used to prevent race conditions during ALL track changes.
     const isChangingTrackRef = useRef(false);
     
     const silenceDetectionRef = useRef<{
@@ -288,9 +367,18 @@ export const App = () => {
     const vozBrasilAudioRef = useRef<HTMLAudioElement>(null);
     const vozBrasilTimerRef = useRef<number | null>(null);
     const preVozBrasilStateRef = useRef({ wasPlaying: false, trackIndex: -1 });
+    
+    const cueAudioRef = useRef<HTMLAudioElement>(null);
+    const [cuedTrackPath, setCuedTrackPath] = useState<string | null>(null);
 
     const audioContextRef = useRef<AudioContext | null>(null);
-    const masterAnalyserNodeRef = useRef<AnalyserNode | null>(null);
+    const masterAnalyserNodeRef = useRef<AnalyserNode | null>(null); // Used for Silence Detection
+    
+    // --- NEW: STEREO ANALYSERS FOR VISUAL VU ---
+    const leftAnalyserNodeRef = useRef<AnalyserNode | null>(null);
+    const rightAnalyserNodeRef = useRef<AnalyserNode | null>(null);
+
+    const micAnalyserNodeRef = useRef<AnalyserNode | null>(null);
     
     const playerSourceNodeRefA = useRef<MediaElementAudioSourceNode | null>(null);
     const playerSourceNodeRefB = useRef<MediaElementAudioSourceNode | null>(null);
@@ -320,48 +408,68 @@ export const App = () => {
     
     const audioWorkletNodeRef = useRef<AudioWorkletNode | null>(null);
     
-    const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ openWeatherApiKey });
+    const { isApiKeyMissing, location, weather, formattedDate, formattedTime, time, refreshLocation } = useHeaderInfo({ 
+        openWeatherApiKey,
+        manualLocation
+    });
+
+    // --- UPDATE LISTENER EFFECT ---
+    useEffect(() => {
+        if (!window.electron?.onUpdateMessage) return;
+
+        const removeListener = window.electron.onUpdateMessage((msg) => {
+            if (msg.type === 'checking') {
+                // Opcional: mostrar algo pequeno ou ignorar
+            } else if (msg.type === 'available') {
+                setUpdateMessage({ type: 'available', text: 'Nova versão disponível.' });
+                setIsUpdateModalOpen(true);
+            } else if (msg.type === 'progress' && msg.progress) {
+                setUpdateMessage({ type: 'progress' });
+                setUpdateProgress(msg.progress);
+                setIsUpdateModalOpen(true);
+            } else if (msg.type === 'downloaded') {
+                setUpdateMessage({ type: 'downloaded', text: 'Atualização baixada com sucesso.' });
+                setUpdateProgress(null);
+                setIsUpdateModalOpen(true);
+            } else if (msg.type === 'error') {
+                setUpdateMessage({ type: 'error', text: 'Falha na atualização.' });
+                setIsUpdateModalOpen(true);
+            }
+        });
+
+        return () => removeListener();
+    }, []);
     
-    // *** CORREÇÃO: Lógica para fechar o menu ao clicar fora do componente ***
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
             const target = event.target as HTMLElement;
-            // Ignora cliques nos botões que abrem os menus, pois eles têm sua própria lógica de toggle.
             if (target.closest('.btn-playlist-action')) {
                 return;
             }
-            // Ignora cliques dentro do conteúdo do menu dropdown.
             if (target.closest('.dropdown-content')) {
                 return;
             }
-            // Se o clique for fora de ambos, fecha o menu.
             setOpenMenu(null);
         };
 
-        // Adiciona o listener apenas quando um menu está aberto.
         if (openMenu) {
             document.addEventListener('mousedown', handleClickOutside);
         }
 
-        // Função de limpeza para remover o listener.
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
         };
     }, [openMenu]);
 
     useEffect(() => {
-        // This effect handles sending metadata to the streaming server.
         if (window.electron?.updateMetadata && isBroadcasting) {
             const activeEncoder = encoders.find(e => e.enabled);
             const stationName = activeEncoder?.stationName || "ROADIC Automation Radio";
-            
-            const metadataString = currentTrack ? `${currentTrack.artist || ''} - ${getTitleFromFileName(currentTrack.name)}`.replace(/^- /,'') : stationName;
-            
+            const metadataString = currentTrack ? currentTrack.name : stationName;
             window.electron.updateMetadata(metadataString);
         }
     }, [currentTrack, isBroadcasting, encoders]);
 
-    // FIX: Moved ensureAudioContext declaration before its first use.
     const ensureAudioContext = useCallback(() => {
         if (audioContextRef.current) {
             if (audioContextRef.current.state === 'suspended') {
@@ -397,12 +505,30 @@ export const App = () => {
         const dspChainOut = context.createGain();
         dspChainOutNodeRef.current = dspChainOut;
         dspCompressor.connect(dspChainOut);
-    
+        
+        // --- NEW: Stereo Channel Splitter for Visual VU Meter ---
+        // We split the DSP Output into L and R for visualization
+        const channelSplitter = context.createChannelSplitter(2);
+        dspChainOut.connect(channelSplitter);
+        
+        const leftAnalyser = context.createAnalyser();
+        leftAnalyser.fftSize = 256;
+        leftAnalyser.smoothingTimeConstant = 0.8;
+        channelSplitter.connect(leftAnalyser, 0); // Channel 0 (L)
+
+        const rightAnalyser = context.createAnalyser();
+        rightAnalyser.fftSize = 256;
+        rightAnalyser.smoothingTimeConstant = 0.8;
+        channelSplitter.connect(rightAnalyser, 1); // Channel 1 (R)
+        
+        leftAnalyserNodeRef.current = leftAnalyser;
+        rightAnalyserNodeRef.current = rightAnalyser;
+        // -------------------------------------------------------
+
         const broadcastMixBus = context.createGain();
         broadcastMixBus.gain.value = 1.0;
         broadcastMixBusRef.current = broadcastMixBus;
         
-        // Create a destination node for recording the broadcast mix
         const recordingDestination = context.createMediaStreamDestination();
         broadcastMixBus.connect(recordingDestination);
         recordingDestinationNodeRef.current = recordingDestination;
@@ -429,6 +555,11 @@ export const App = () => {
         masterAnalyser.fftSize = 256;
         masterAnalyserNodeRef.current = masterAnalyser;
         broadcastMixBus.connect(masterAnalyser);
+
+        const micAnalyser = context.createAnalyser();
+        micAnalyser.smoothingTimeConstant = 0.8;
+        micAnalyser.fftSize = 256;
+        micAnalyserNodeRef.current = micAnalyser;
     
         const micCompressor = context.createDynamicsCompressor();
         micCompressor.threshold.setValueAtTime(-50, context.currentTime);
@@ -476,19 +607,32 @@ export const App = () => {
         });
     }, []);
 
-    // FIX: Moved player control callbacks before useScheduler hook.
     const handleStop = useCallback(() => {
         if ('speechSynthesis' in window) {
             speechSynthesis.cancel();
         }
         setIsPlaying(false);
         setAutoPlay(false);
-        if (audioRefA.current) { audioRefA.current.pause(); audioRefA.current.currentTime = 0; }
-        if (audioRefB.current) { audioRefB.current.pause(); audioRefB.current.currentTime = 0; }
+    
+        if (audioRefA.current) {
+            audioRefA.current.pause();
+            audioRefA.current.removeAttribute('src'); 
+            audioRefA.current.load();
+            audioRefA.current.currentTime = 0;
+        }
+        if (audioRefB.current) {
+            audioRefB.current.pause();
+            audioRefB.current.removeAttribute('src');
+            audioRefB.current.load();
+            audioRefB.current.currentTime = 0;
+        }
+        playerPathRefA.current = null;
+        playerPathRefB.current = null;
+    
         setCurrentTrackIndex(-1);
-        isChangingTrackRef.current = false; // Ensure lock is released on stop.
+        isChangingTrackRef.current = false;
         setPlayedTracks(new Set());
-        // FIX: Reset timer state on stop to prevent stale data on next play.
+        
         setCurrentTime(0);
         setDuration(0);
     }, []);
@@ -505,7 +649,7 @@ export const App = () => {
     }, []);
 
     const onToggleRepeatOne = useCallback(() => {
-        setRepeatMode(prev => prev === 'one' ? 'off' : 'all');
+        setRepeatMode(prev => prev === 'one' ? 'off' : 'one');
     }, []);
 
     const handleNextTrack = useCallback(async (isManualSkip = false) => {
@@ -513,11 +657,10 @@ export const App = () => {
             console.log("[Transition] Bloqueando handleNextTrack pois uma transição já está em andamento.");
             return;
         }
-        isChangingTrackRef.current = true; // Set lock for all track changes.
+        isChangingTrackRef.current = true;
         
         if (isManualSkip) {
             console.log("[Transition] Pulo manual, limpando valores de ganho agendados.");
-            // No need to reset lock here, playTrack will do it.
             const context = audioContextRef.current;
             if (context) {
                 const now = context.currentTime;
@@ -570,7 +713,8 @@ export const App = () => {
         let nextIndex = -1;
         for (let i = searchStartIndex; i < futurePlaylist.length; i++) {
             const item = futurePlaylist[i];
-            if (!newPlayedTracks.has(item.id) && !item.isOffline && !item.isDuplicate) {
+            // Pula apenas se for offline e se NÃO for nota (nota é sempre online e dur = 0)
+            if (!newPlayedTracks.has(item.id) && !item.isDuplicate && (!item.isOffline || item.type === 'note')) {
                 nextIndex = i;
                 break;
             }
@@ -584,9 +728,9 @@ export const App = () => {
                 if (firstPlayableOnRepeat !== -1) {
                     setPlaylist(playlistForRepeat);
                     setPlayedTracks(new Set<string>());
-                    // FIX: Reset timers when repeating playlist.
                     setCurrentTime(0);
-                    setDuration(0);
+                    // FIX: Set duration immediately
+                    setDuration(playlistForRepeat[firstPlayableOnRepeat].duration);
                     setCurrentTrackIndex(firstPlayableOnRepeat);
                     setAutoPlay(true);
                 } else {
@@ -603,9 +747,9 @@ export const App = () => {
     
         setPlaylist(futurePlaylist);
         setPlayedTracks(newPlayedTracks);
-        // FIX: Reset timers on any track change to prevent using stale duration.
         setCurrentTime(0);
-        setDuration(0);
+        // FIX: Set duration immediately to prevent 00:00 glitch
+        setDuration(futurePlaylist[nextIndex].duration);
         setCurrentTrackIndex(nextIndex);
         setAutoPlay(true);
     
@@ -646,7 +790,7 @@ export const App = () => {
             handleNextTrack(false);
         }
     }, [currentTrack, handleNextTrack, repeatMode]);
-
+    
     const playNextVozDoBrasilStream = useCallback(async (urls: string[], index: number) => {
         if (index >= urls.length) {
             setConfirmation({
@@ -664,26 +808,59 @@ export const App = () => {
         const audio = vozBrasilAudioRef.current;
         if (!audio) return;
     
-        console.log(`Tentando stream da Voz do Brasil: ${urls[index]}`);
-        audio.src = urls[index];
+        let streamUrl = urls[index];
+
+        // --- FORÇA O MOTOR NATIVO (FFMPEG) PARA A VOZ DO BRASIL ---
+        if (window.electron && window.electron.getAudioProxyPort) {
+             try {
+                const port = await window.electron.getAudioProxyPort();
+                // Adiciona timestamp para garantir que o FFmpeg reinicie o processo para este pedido
+                streamUrl = `http://localhost:${port}/proxy?url=${encodeURIComponent(streamUrl)}&t=${Date.now()}`;
+                console.log(`[Voz do Brasil] Usando MOTOR NATIVO (FFmpeg): ${streamUrl}`);
+             } catch (e) {
+                 console.error("Erro ao obter porta do proxy, tentando conexão direta:", e);
+             }
+        } else {
+             console.warn("[Voz do Brasil] Motor nativo não disponível (Browser Mode). Pode falhar devido a CORS.");
+        }
+
+        audio.src = streamUrl;
+        audio.load();
+        
+        const timeoutPromise = new Promise((_, reject) => 
+            setTimeout(() => reject(new Error("Timeout de conexão")), 20000) // Aumentado para 20s para dar tempo ao FFmpeg
+        );
+
         try {
-            await audio.play();
+            await Promise.race([
+                audio.play(),
+                timeoutPromise
+            ]);
+            
+            console.log("[Voz do Brasil] Conectado com sucesso.");
             setIsVozBrasilActive(true);
             setVozBrasilRemainingTime(VOZ_DO_BRASIL_DURATION_SECONDS);
+
         } catch (error) {
-            console.error(`Falha ao carregar stream ${urls[index]}:`, error);
+            console.error(`[Voz do Brasil] Falha ao carregar stream ${urls[index]}:`, error);
+            audio.pause();
+            audio.src = '';
             playNextVozDoBrasilStream(urls, index + 1);
         }
     }, [handleStopVozDoBrasil]);
 
     const handleStartVozDoBrasil = useCallback(() => {
         ensureAudioContext();
+        
         const wasPlaying = isPlaying;
         if (wasPlaying) {
             const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
             if (activeAudio) activeAudio.pause();
         }
+        
         preVozBrasilStateRef.current = { wasPlaying, trackIndex: currentTrackIndex };
+        
+        setIsVozBrasilActive(true);
         setIsPlaying(false);
         setCurrentTrackIndex(-1);
     
@@ -695,9 +872,16 @@ export const App = () => {
         if (isPlaying && 'speechSynthesis' in window) {
             speechSynthesis.cancel();
         }
+        
+        // Se o usuário der Play numa NOTA, a gente avança para o próximo
+        if (currentTrack && currentTrack.type === 'note') {
+             handleNextTrack(true);
+             return;
+        }
+
         const audio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!audio) return;
-
+    
         if (isPlaying) {
             audio.pause();
             setIsPlaying(false);
@@ -725,8 +909,7 @@ export const App = () => {
     
     const handleSelectTrack = (index: number) => {
         ensureAudioContext();
-        isChangingTrackRef.current = true; // Set lock
-
+    
         if (index < 0 || index >= playlist.length || playlist[index]?.isOffline || playlist[index]?.isDuplicate) return;
     
         const newPlayedTracks = new Set<string>();
@@ -735,11 +918,14 @@ export const App = () => {
         }
         setPlayedTracks(newPlayedTracks);
     
-        if (currentTrackIndex === index) return;
+        if (currentTrackIndex === index) {
+            handlePlayPause();
+            return;
+        };
     
-        // FIX: Reset timers when selecting a new track.
         setCurrentTime(0);
-        setDuration(0);
+        // FIX: Set duration immediately
+        setDuration(playlist[index].duration);
         setCurrentTrackIndex(index);
         setAutoPlay(true);
     };
@@ -751,26 +937,27 @@ export const App = () => {
         } else {
             const prevIndex = playlist.slice(0, currentTrackIndex).reverse().findIndex(t => !t.isOffline);
             if(prevIndex !== -1) {
-                isChangingTrackRef.current = true; // Set lock only on actual track change
+                isChangingTrackRef.current = true;
                 const actualIndex = currentTrackIndex - 1 - prevIndex;
-                 // FIX: Reset timers when going to previous track.
                  setCurrentTime(0);
-                 setDuration(0);
+                 // FIX: Set duration immediately
+                 setDuration(playlist[actualIndex].duration);
                  setCurrentTrackIndex(actualIndex);
                  setAutoPlay(true);
             }
         }
     };
     
-    const handleInsertStream = useCallback((name: string, url: string) => {
+    const handleInsertStream = useCallback((name: string, url: string, durationMinutes: number) => {
         const newItem: PlaylistItem = {
             id: `stream_${url}_${Date.now()}`,
             name: `[STREAM] ${name}`,
             path: url,
-            duration: Infinity,
-            formattedDuration: 'STREAM',
+            duration: durationMinutes > 0 ? durationMinutes * 60 : Infinity,
+            formattedDuration: durationMinutes > 0 ? formatDuration(durationMinutes * 60) : 'STREAM',
             type: 'music',
             isStream: true,
+            isOffline: false, // Explicitly set online for streams
         };
         const insertIndex = currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
         setPlaylist(p => {
@@ -784,7 +971,54 @@ export const App = () => {
         events: schedulerEvents, libraryTree, playlist, setPlaylist,
         currentTrackIndex, isPlaying, handleStop, setAutoPlay, setCurrentTrackIndex,
         schedulerLastRan, setSchedulerLastRan,
+        handleNextTrack, 
     });
+    
+    const handleCueTrack = useCallback((item: PlaylistItem) => {
+        const cueAudio = cueAudioRef.current;
+        if (!cueAudio || item.isOffline || !item.path) return;
+
+        // Cue Track também deve usar o Proxy se for web/stream
+        let fileUrl = toFileURL(item.path);
+        
+        const isWebLink = item.path.startsWith('http://') || item.path.startsWith('https://');
+        
+        // Se for web, usa proxy (sem await aqui para simplificar, assume porta fixa ou falha gracefully)
+        if (isWebLink && window.electron && window.electron.getAudioProxyPort) {
+            (async () => {
+                try {
+                    const port = await window.electron.getAudioProxyPort();
+                    const proxyUrl = `http://localhost:${port}/proxy?url=${encodeURIComponent(item.path)}&t=${Date.now()}`;
+                    playCue(proxyUrl);
+                } catch(e) {
+                    console.error("Cue Proxy Error", e);
+                    // Fallback
+                    playCue(item.path);
+                }
+            })();
+            return;
+        } else if (isWebLink) {
+            fileUrl = item.path;
+        }
+
+        if (!fileUrl) return;
+        playCue(fileUrl);
+
+        function playCue(url: string) {
+            if (!cueAudio) return;
+            
+            if (cuedTrackPath === item.path && !cueAudio.paused) {
+                cueAudio.pause();
+                cueAudio.src = '';
+                setCuedTrackPath(null);
+            } else {
+                ensureAudioContext(); 
+                cueAudio.src = url;
+                cueAudio.play().catch(e => console.error("Erro ao tocar áudio de pré-escuta:", e));
+                setCuedTrackPath(item.path);
+            }
+        }
+    }, [cuedTrackPath, ensureAudioContext]);
 
     const handleClearLibraryHandles = useCallback(() => {
         setConfirmation({
@@ -794,7 +1028,7 @@ export const App = () => {
                 try {
                     setConfirmation(null); 
                     await db.clearStore('categorizedHandles');
-                    setCategorizedHandles(new Map()); 
+                    setCategorizedPaths(new Map()); 
                     setLibraryTree({}); 
                     setLibraryLoadError(null);      
                     setConfirmation({ 
@@ -846,43 +1080,57 @@ export const App = () => {
         activeGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
 
         const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
-        let objectUrlToRevoke: string | null = null;
         
-        if (nextTrack.file) {
-            const url = URL.createObjectURL(nextTrack.file);
-            inactiveAudio.src = url;
-            objectUrlToRevoke = url; // Not really needed if we use object URLs per-track load, but good practice
-            inactivePlayerPathRef.current = nextTrack.path;
-        } else if (nextTrack.path) {
-            const fileUrl = toFileURL(nextTrack.path);
+        // ATENÇÃO: Lógica de Proxy aqui também para o "Próximo Player"
+        const prepareNextPlayer = async () => {
+             let fileUrl: string | null = toFileURL(nextTrack.path);
+             
+             const isWebLink = nextTrack.path.startsWith('http://') || nextTrack.path.startsWith('https://') || nextTrack.isStream;
+             
+             if (isWebLink && window.electron && window.electron.getAudioProxyPort) {
+                 try {
+                    const port = await window.electron.getAudioProxyPort();
+                    fileUrl = `http://localhost:${port}/proxy?url=${encodeURIComponent(nextTrack.path)}&t=${Date.now()}`;
+                 } catch(e) {
+                    console.error("SmartFade Proxy Error", e);
+                    fileUrl = nextTrack.path;
+                 }
+             } else if (isWebLink) {
+                 fileUrl = nextTrack.path;
+             }
+
             if (fileUrl) {
                 inactiveAudio.src = fileUrl;
                 inactivePlayerPathRef.current = nextTrack.path;
             }
-        }
 
-
-        setTimeout(() => {
-            if (activeAudio) activeAudio.pause();
-            
-            inactiveAudio.currentTime = 0;
-            inactiveAudio.play().catch(console.error);
-            
-            const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-            inactiveGain.gain.setValueAtTime(targetVolume, context.currentTime);
-            
-            setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
-            setCurrentTrackIndex(nextIndex);
-            activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
-            
-            if (silenceDetectionRef.current) {
-                silenceDetectionRef.current.isMonitoring = false;
-                silenceDetectionRef.current.silenceStartTime = null;
-            }
-            
-            setTimeout(() => { isChangingTrackRef.current = false; }, 100);
-            
-        }, fadeOutDuration * 1000);
+            setTimeout(() => {
+                if (activeAudio) activeAudio.pause();
+                
+                // Start at cueIn if available
+                inactiveAudio.currentTime = nextTrack.cueIn || 0;
+                inactiveAudio.play().catch(console.error);
+                
+                const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
+                inactiveGain.gain.setValueAtTime(targetVolume, context.currentTime);
+                
+                setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
+                // FIX: Set duration for smart fade
+                setDuration(nextTrack.duration);
+                setCurrentTrackIndex(nextIndex);
+                activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
+                
+                if (silenceDetectionRef.current) {
+                    silenceDetectionRef.current.isMonitoring = false;
+                    silenceDetectionRef.current.silenceStartTime = null;
+                }
+                
+                setTimeout(() => { isChangingTrackRef.current = false; }, 100);
+                
+            }, fadeOutDuration * 1000);
+        };
+        
+        prepareNextPlayer();
 
     }, [currentTrack, fadeSettings, isDucking, duckingEnabled, volume]);
 
@@ -921,6 +1169,18 @@ export const App = () => {
             try {
                 await db.initDB();
 
+                // 1. Carregar Mapa de Tags Global (para a Biblioteca)
+                await refreshTagsMap();
+
+                // 2. Verificar Licença Local
+                const savedLicense = await db.getLicense();
+                if (savedLicense) {
+                    setLicense(savedLicense);
+                    // Em um app real, você validaria em background aqui para ver se foi revogada,
+                    // mas para UX rápida, confiamos no cache local primeiro.
+                }
+                setIsLicenseChecked(true); // Libera a renderização (ou mostra o modal)
+
                 try {
                     const [
                         loadedPlaylist, loadedCartwall, loadedScheduler, loadedTheme, loadedVolume, 
@@ -928,7 +1188,10 @@ export const App = () => {
                         loadedDuckingEnabled, loadedMonitoringEnabled, loadedTickerModules,
                         loadedRssUrl, loadedSchedulerLastRan,
                         loadedRepetitionRules, loadedLayoutMode, loadedSubMap,
-                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts
+                        loadedRadioPrograms, loadedDSPSettings, loadedCommercialContracts,
+                        loadedInput, loadedOutput,
+                        loadedCueOutput,
+                        loadedManualLocation // NOVO: Carregar localização manual
                     ] = await Promise.all([
                         db.getVal<PlaylistItem[]>('playlist', 'currentPlaylist'),
                         db.getVal<CartPadType[]>('cartwall', 'mainCartwall'),
@@ -952,6 +1215,10 @@ export const App = () => {
                         db.getAllRadioPrograms(),
                         db.getVal<DSPSettings>('settings', 'dspSettings'),
                         db.getAllCommercialContracts(),
+                        db.getVal<string>('settings', 'selectedInput'),
+                        db.getVal<string>('settings', 'selectedOutput'),
+                        db.getVal<string>('settings', 'selectedCueOutput'),
+                        db.getVal<string>('settings', 'manualLocation'),
                     ]);
 
                     if (loadedPlaylist) setPlaylist(loadedPlaylist);
@@ -963,6 +1230,7 @@ export const App = () => {
                     if (loadedFade) setFadeSettings(prev => ({ ...prev, ...loadedFade }));
                     if (loadedEncoders) setEncoders(loadedEncoders);
                     if (loadedWeatherApiKey) setOpenWeatherApiKey(loadedWeatherApiKey);
+                    if (loadedManualLocation) setManualLocation(loadedManualLocation);
                     if (loadedGeminiApiKey) setGeminiApiKey(loadedGeminiApiKey);
                     if (loadedExchangeRateApiKey) setExchangeRateApiKey(loadedExchangeRateApiKey);
                     if (loadedDuckingVol !== undefined && loadedDuckingVol !== null) setDuckingVolume(loadedDuckingVol);
@@ -980,6 +1248,9 @@ export const App = () => {
                         }));
                     }
                     if (loadedCommercialContracts) setCommercialContracts(loadedCommercialContracts);
+                    if (loadedInput) setSelectedInput(loadedInput);
+                    if (loadedOutput) setSelectedOutput(loadedOutput);
+                    if (loadedCueOutput) setSelectedCueOutput(loadedCueOutput);
                     
                     const defaultIds = new Set(DEFAULT_TICKER_MODULES.map(m => m.id));
                     if (Array.isArray(loadedTickerModules) && loadedTickerModules.length > 0 && loadedTickerModules.every(m => defaultIds.has(m.id))) {
@@ -993,14 +1264,14 @@ export const App = () => {
                 }
 
                 try {
-                    const loadedHandles = await db.loadCategorizedHandles();
-                    if (loadedHandles) {
-                         setCategorizedHandles(loadedHandles);
+                    const loadedPaths = await db.loadCategorizedPaths();
+                    if (loadedPaths) {
+                         setCategorizedPaths(loadedPaths);
                     }
                 } catch (error) {
-                    console.error("Critical error loading library handles from DB. Library will be unavailable.", error);
+                    console.error("Critical error loading library paths from DB. Library will be unavailable.", error);
                     setLibraryLoadError(error as Error); 
-                    setCategorizedHandles(new Map()); 
+                    setCategorizedPaths(new Map()); 
                 }
 
                 setIsLoadSuccessful(true); 
@@ -1037,6 +1308,80 @@ export const App = () => {
         
         runInit();
     }, []);
+    
+    // Helper to refresh global tags map
+    const refreshTagsMap = async () => {
+        const [tags, relations] = await Promise.all([
+            db.getAllMusicTags(),
+            db.getAllFileTagRelations()
+        ]);
+        const tagLookup = new Map(tags.map(t => [t.id, t]));
+        const initialTagMap = new Map<string, MusicTag[]>();
+        
+        relations.forEach(rel => {
+            const resolvedTags = rel.tagIds.map(id => tagLookup.get(id)).filter(Boolean) as MusicTag[];
+            if (resolvedTags.length > 0) {
+                initialTagMap.set(normPath(rel.path), resolvedTags);
+            }
+        });
+        setFileTagsMap(initialTagMap);
+    };
+
+    useEffect(() => {
+        if (!isLoadSuccessful || !window.electron) {
+            return;
+        }
+        if (categorizedPaths.size === 0) {
+            setLibraryTree({});
+            setPlaylist(p => p.map(item => ({ ...item, isOffline: true })));
+            setCartPads(c => c.map(item => ({ ...item, isOffline: true })));
+            return;
+        }
+
+        const buildLibraryAndHydrate = async () => {
+            console.log("Starting Electron library build and hydration...");
+            try {
+                const newTree = await window.electron.readLibraryPaths({
+                    categorizedPaths: Object.fromEntries(categorizedPaths),
+                    folderSubcategoryMap
+                });
+                setLibraryTree(newTree);
+
+                const updateOfflineStatus = <T extends { path: string | null, type?: string, isStream?: boolean }>(items: T[]): T[] => {
+                    return items.map(item => {
+                        // Notas não têm caminho físico, sempre online
+                        if (item.type === 'note') return { ...item, isOffline: false };
+                        if (!item.path) return { ...item, isOffline: true };
+                        
+                        // --- CORREÇÃO CRÍTICA: Ignora placeholders e streams na verificação de offline ---
+                        if (item.type === 'event_placeholder' || item.type === 'bloco_comercial_placeholder' || item.isStream) {
+                            return { ...item, isOffline: false };
+                        }
+                        
+                        // Se for URL web, considera sempre online
+                        if (item.path.startsWith('http://') || item.path.startsWith('https://')) return { ...item, isOffline: false };
+                        
+                        const node = findNodeByPath(item.path, newTree);
+                        const isOffline = !node || node.isOffline;
+                        return { ...item, isOffline };
+                    });
+                };
+                
+                setPlaylist(p => updateOfflineStatus(p));
+                setCartPads(c => updateOfflineStatus(c));
+
+                console.log("Hydration process finished.");
+                setLibraryLoadError(null);
+
+            } catch (error) {
+                console.error("Failed to build library via Electron:", error);
+                setLibraryLoadError(error as Error);
+            }
+        };
+
+        buildLibraryAndHydrate();
+    }, [categorizedPaths, folderSubcategoryMap, isLoadSuccessful]);
+
 
     useEffect(() => { 
         if (!isLoading && isLoadSuccessful) {
@@ -1054,6 +1399,7 @@ export const App = () => {
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'dspSettings', dspSettings); }, [dspSettings, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'encoders', encoders); }, [encoders, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'openWeatherApiKey', openWeatherApiKey); }, [openWeatherApiKey, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'manualLocation', manualLocation); }, [manualLocation, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'geminiApiKey', geminiApiKey); }, [geminiApiKey, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'exchangeRateApiKey', exchangeRateApiKey); }, [exchangeRateApiKey, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'duckingVolume', duckingVolume); }, [duckingVolume, isLoading, isLoadSuccessful]);
@@ -1063,8 +1409,26 @@ export const App = () => {
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'rssFeedUrl', rssFeedUrl); }, [rssFeedUrl, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'repetitionRules', repetitionRules); }, [repetitionRules, isLoading, isLoadSuccessful]);
     useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'folderSubcategoryMap', folderSubcategoryMap); }, [folderSubcategoryMap, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'selectedInput', selectedInput); }, [selectedInput, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'selectedOutput', selectedOutput); }, [selectedOutput, isLoading, isLoadSuccessful]);
+    useEffect(() => { if (!isLoading && isLoadSuccessful) db.setVal('settings', 'selectedCueOutput', selectedCueOutput); }, [selectedCueOutput, isLoading, isLoadSuccessful]);
 
     useEffect(() => {
+        if (window.electron?.onClearPlaylistOnExit) {
+            const removeListener = window.electron.onClearPlaylistOnExit(async () => {
+                console.log("[IPC] Recebido comando para limpar a playlist e sair.");
+                handleStop();
+                setPlaylist([]); 
+                await db.clearStore('playlist'); 
+                console.log("[IPC] Playlist limpa no DB. Avisando processo principal para encerrar.");
+                window.electron.playlistClearedForExit(); 
+            });
+            return () => removeListener();
+        }
+    }, [handleStop]);
+
+
+    useEffect(() => { 
         return () => {
             Object.values(cartObjectUrlsRef.current).forEach(url => URL.revokeObjectURL(url));
         }
@@ -1129,6 +1493,7 @@ export const App = () => {
         const broadcastBus = broadcastMixBusRef.current;
         const compressor = micCompressorNodeRef.current;
         const monitorGain = micMonitorGainNodeRef.current;
+        const micAnalyser = micAnalyserNodeRef.current;
     
         const cleanup = () => {
             if (micSourceNodeRef.current) {
@@ -1138,19 +1503,24 @@ export const App = () => {
             if (compressor) {
                 try { compressor.disconnect(); } catch (e) {}
             }
+            if(micAnalyser) {
+                try { micAnalyser.disconnect(); } catch (e) {}
+            }
         };
     
-        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain) {
+        if (isMicActive && micStreamRef.current && context && broadcastBus && compressor && monitorGain && micAnalyser) {
             const source = context.createMediaStreamSource(micStreamRef.current);
             micSourceNodeRef.current = source;
             
             if (compressorEnabled) {
                 source.connect(compressor);
-                compressor.connect(broadcastBus); 
-                compressor.connect(monitorGain);  
+                compressor.connect(micAnalyser);
+                micAnalyser.connect(broadcastBus);
+                micAnalyser.connect(monitorGain);
             } else {
-                source.connect(broadcastBus); 
-                source.connect(monitorGain);  
+                source.connect(micAnalyser);
+                micAnalyser.connect(broadcastBus); 
+                micAnalyser.connect(monitorGain);  
             }
         }
         
@@ -1218,17 +1588,16 @@ export const App = () => {
 
         if (openingVignettePath) {
             const node = findNodeByPath(openingVignettePath, libraryTree);
-            if (node && node.file) {
-                const duration = await getAudioDuration(node.file);
+            if (node) {
+                const duration = await getDurationFromPath(node.path);
                  teaserItems.push({
                     id: `teaser_vignette_open_${Date.now()}`,
                     name: `[TEASER] ${node.name}`,
                     duration: duration,
                     formattedDuration: formatDuration(duration),
-                    file: node.file,
                     path: node.path,
                     type: 'vignette',
-                    transient: true
+                    transient: true,
                 });
             }
         }
@@ -1248,17 +1617,16 @@ export const App = () => {
 
         if (closingVignettePath) {
             const node = findNodeByPath(closingVignettePath, libraryTree);
-            if (node && node.file) {
-                 const duration = await getAudioDuration(node.file);
+            if (node) {
+                 const duration = await getDurationFromPath(node.path);
                  teaserItems.push({
                     id: `teaser_vignette_close_${Date.now()}`,
                     name: `[TEASER] ${node.name}`,
                     duration: duration,
                     formattedDuration: formatDuration(duration),
-                    file: node.file,
                     path: node.path,
                     type: 'vignette',
-                    transient: true
+                    transient: true,
                 });
             }
         }
@@ -1326,30 +1694,31 @@ export const App = () => {
         return 'music';
     }, [findCategoryForPath]);
 
-    const resolvePlaceholderAtIndex = useCallback(async (placeholderIndex: number): Promise<boolean> => {
-        const placeholder = playlist[placeholderIndex];
+    const resolvePlaceholderAtIndex = useCallback(async (placeholderIndex: number): Promise<{ newItems: PlaylistItem[] | null; updatedPlaylist: PlaylistItem[] } | null> => {
+        const currentPlaylist = [...playlist]; 
+        const placeholder = currentPlaylist[placeholderIndex];
+        
         if (!placeholder || (placeholder.type !== 'event_placeholder' && placeholder.type !== 'bloco_comercial_placeholder') || placeholder.isResolving) {
-            return false;
-        }
-        const schedulerEvent = placeholder.event;
-        if (!schedulerEvent) {
-            setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
-            return false; // Return false as no items were generated.
+            return null;
         }
     
-        setPlaylist(p => p.map((item, idx) => idx === placeholderIndex ? { ...item, isResolving: true } : item));
+        currentPlaylist[placeholderIndex] = { ...placeholder, isResolving: true };
+    
+        const schedulerEvent = placeholder.event;
+        if (!schedulerEvent) {
+            return { newItems: [], updatedPlaylist: currentPlaylist };
+        }
     
         let newItems: PlaylistItem[] = [];
     
         if (schedulerEvent.action === 'hora_certa' || schedulerEvent.action === 'temperatura') {
             const createPlaylistItemFromFileNode = async (fileNode: FileNode, namePrefix: string): Promise<PlaylistItem | null> => {
-                if (!fileNode.file) return null;
-                const duration = await getAudioDuration(fileNode.file);
+                const duration = await getDurationFromPath(fileNode.path);
                 return {
                     id: `evt_resolved_${schedulerEvent.id}_${fileNode.path}_${Math.random()}`,
                     name: `[${namePrefix}] ${fileNode.name}`,
                     duration, formattedDuration: formatDuration(duration),
-                    file: fileNode.file, path: fileNode.path, type: 'vignette',
+                    path: fileNode.path, type: 'vignette',
                     transient: true, event: schedulerEvent,
                 };
             };
@@ -1364,7 +1733,7 @@ export const App = () => {
 
             const allFilesInCategory = allNodesInCategory
                 .flatMap(node => flattenFolder(node))
-                .filter(f => f.type === 'file' && f.file);
+                .filter(f => f.type === 'file');
 
             if (schedulerEvent.action === 'hora_certa') {
                 const findTimeFileNode = (prefix: string, value: number, onTheHour: boolean = false): FileNode | null => {
@@ -1392,7 +1761,7 @@ export const App = () => {
                     filesToInsert.map(node => createPlaylistItemFromFileNode(node, 'HORA'))
                 )).filter(Boolean) as PlaylistItem[];
 
-            } else { // temperatura
+            } else { 
                 const tempNumber = parseInt(weather, 10);
                 if (!isNaN(tempNumber)) {
                     const tempFilename = `tmp${String(tempNumber).padStart(3, '0')}`.toLowerCase();
@@ -1404,50 +1773,90 @@ export const App = () => {
                 }
             }
         } else if (schedulerEvent.action === 'voz_brasil') {
-            handleStartVozDoBrasil();
-            setPlaylist(p => p.filter((_, i) => i !== placeholderIndex));
-            return true;
-        } else if (schedulerEvent.action === 'carregar_playlist' || schedulerEvent.action === 'bloco_comercial') {
+            const streamItem: PlaylistItem = {
+                id: `evt_resolved_stream_${schedulerEvent.id}_${Date.now()}`,
+                name: '[STREAM] A Voz do Brasil',
+                path: 'VOZ_DO_BRASIL_SPECIAL', 
+                duration: VOZ_DO_BRASIL_DURATION_SECONDS,
+                formattedDuration: formatDuration(VOZ_DO_BRASIL_DURATION_SECONDS),
+                type: 'music',
+                isStream: true,
+                transient: true,
+                event: schedulerEvent,
+                isOffline: false,
+            };
+            newItems.push(streamItem);
+            
+        } else if (schedulerEvent.action === 'bloco_comercial') {
             try {
-                const eventData = schedulerEvent as (CarregarPlaylistEvent | BlocoComercialEvent);
-                const parsedContent = JSON.parse(eventData.playlistContent);
-                if (!Array.isArray(parsedContent)) {
-                    console.error("Parsed playlist content is not an array:", parsedContent);
-                    return false;
-                }
-                
-                const isTransient = schedulerEvent.action === 'bloco_comercial';
-                
-                const pathCounter = new Map<string, number>();
+                const eventData = schedulerEvent as BlocoComercialEvent;
+                const parsedContent: unknown = JSON.parse(eventData.playlistContent);
+                if (!Array.isArray(parsedContent)) throw new Error("Parsed content is not an array");
+                const contentArray = parsedContent as { path: string; name: string }[];
 
-                const resolvedItems = await Promise.all(
-                    (parsedContent as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (pItem) => {
+                const resolvedItems = (await Promise.all(
+                    contentArray.map(async (pItem) => {
                         const node = findNodeByPath(pItem.path, libraryTree);
-                        const itemType = resolvePlaylistItemType(node);
-                        
-                        const count = (pathCounter.get(pItem.path) || 0) + 1;
-                        pathCounter.set(pItem.path, count);
-                        const deterministicId = `pl_item_${pItem.path}_${count}`;
-
-
-                        if (node && node.file) {
-                            const duration = await getAudioDuration(node.file);
+                        if (node) {
+                            const duration = await getDurationFromPath(node.path);
+                            return {
+                                id: `evt_resolved_comm_${pItem.path}_${Date.now()}_${Math.random()}`,
+                                name: `[COMERCIAL] ${pItem.name}`,
+                                path: node.path,
+                                duration,
+                                formattedDuration: formatDuration(duration),
+                                type: 'commercial' as const,
+                                isOffline: node.isOffline,
+                                transient: true,
+                            };
+                        }
+                        return { 
+                            id: `evt_resolved_comm_${pItem.path}_${Date.now()}_${Math.random()}`,
+                            name: `[COMERCIAL] ${pItem.name}`,
+                            path: pItem.path,
+                            isOffline: true, 
+                            duration: 0, formattedDuration: '00:00', 
+                            type: 'commercial' as const,
+                            transient: true,
+                        };
+                    })
+                )).filter(Boolean) as PlaylistItem[];
+                newItems.push(...resolvedItems);
+            } catch (e) { console.error("Error resolving commercial block event:", e); }
+        } else if (schedulerEvent.action === 'carregar_playlist') {
+            try {
+                const eventData = schedulerEvent as CarregarPlaylistEvent;
+                const parsedContent: unknown = JSON.parse(eventData.playlistContent);
+                if (!Array.isArray(parsedContent)) throw new Error("Parsed content is not an array");
+                const itemsArray = parsedContent as { path: string, type: PlaylistItem['type'], name: string }[];
+                
+                const resolvedItems = (await Promise.all(
+                    itemsArray.map(async (pItem) => {
+                        const node = findNodeByPath(pItem.path, libraryTree);
+                        if (node) {
+                            const duration = await getDurationFromPath(node.path);
                             const metadata = extractMetadataFromPath(node.path, node.name);
                             return {
-                                id: deterministicId, name: pItem.name,
-                                path: node.path, file: node.file, duration, formattedDuration: formatDuration(duration),
-                                type: itemType, isOffline: node.isOffline, transient: isTransient,
+                                id: `evt_resolved_pl_${pItem.path}_${Date.now()}_${Math.random()}`,
+                                name: pItem.name,
+                                path: node.path, duration, formattedDuration: formatDuration(duration),
+                                type: resolvePlaylistItemType(node), 
+                                isOffline: node.isOffline, 
+                                transient: false,
                                 artist: metadata.artist, album: metadata.album,
                             };
                         }
                         return { 
-                            ...pItem, id: deterministicId, isOffline: true, 
-                            duration: 0, formattedDuration: '00:00', type: itemType, transient: isTransient,
+                            id: `evt_resolved_pl_${pItem.path}_${Date.now()}_${Math.random()}`,
+                            ...pItem, isOffline: true, 
+                            duration: 0, formattedDuration: '00:00', 
+                            type: pItem.type || 'music', 
+                            transient: false,
                         };
                     })
-                ).then(items => items.filter(Boolean) as PlaylistItem[]);
+                )).filter(Boolean) as PlaylistItem[];
                 newItems.push(...resolvedItems);
-            } catch (e) { console.error("Error resolving playlist event:", e); }
+            } catch (e) { console.error("Error resolving load playlist event:", e); }
         } else if (schedulerEvent.action === 'bloco_comercial_inteligente') {
             const now = new Date();
             const todayStr = getLocalDateString(now);
@@ -1483,13 +1892,12 @@ export const App = () => {
             
             const resolvedItems = (await Promise.all(spotsToInsert.map(async (contract) => {
                 const node = findNodeByPath(contract.spotPath, libraryTree);
-                if (node && node.file) {
-                    const duration = await getAudioDuration(node.file);
+                if (node) {
+                    const duration = await getDurationFromPath(node.path);
                     return {
                         id: `evt_smart_${contract.id}_${Date.now()}_${Math.random()}`,
                         name: `[COMERCIAL] ${contract.spotName}`,
                         path: node.path,
-                        file: node.file,
                         duration,
                         formattedDuration: formatDuration(duration),
                         type: 'commercial' as const,
@@ -1505,7 +1913,6 @@ export const App = () => {
 
         } else if (schedulerEvent.action === 'tocar_teaser_salvo') {
              const teaserConfig = JSON.parse((schedulerEvent as TocarTeaserSalvoEvent).teaserContent) as TeaserConfig;
-             // FIX: The 'config' variable was not defined. It should be 'teaserConfig' which was parsed from the event content on the previous line.
              const teaserItems = await generateTeaserItems(teaserConfig, playlist, placeholderIndex);
              newItems.push(...teaserItems);
         } else if (schedulerEvent.action === 'musica_aleatoria') {
@@ -1513,18 +1920,17 @@ export const App = () => {
             const folderPath = eventData.folderPath;
             const folderNode = folderPath ? findNodeByPath(folderPath, libraryTree) : null;
             if (folderNode?.type === 'folder') {
-                const musicFiles = flattenFolder(folderNode).filter(f => f.file && !f.isOffline);
+                const musicFiles = flattenFolder(folderNode).filter(f => !f.isOffline);
                 if (musicFiles.length > 0) {
                     const randomFileNode = musicFiles[Math.floor(Math.random() * musicFiles.length)];
-                    if (randomFileNode && randomFileNode.file) {
-                        const duration = await getAudioDuration(randomFileNode.file);
+                    if (randomFileNode) {
+                        const duration = await getDurationFromPath(randomFileNode.path);
                         const metadata = extractMetadataFromPath(randomFileNode.path, randomFileNode.name);
                         newItems.push({
                             id: `evt_resolved_${schedulerEvent.id}_${Date.now()}`,
                             name: `[EVENTO] ${metadata.title}`,
                             duration,
                             formattedDuration: formatDuration(duration),
-                            file: randomFileNode.file,
                             path: randomFileNode.path,
                             type: 'music',
                             transient: true,
@@ -1538,8 +1944,8 @@ export const App = () => {
         } else if (schedulerEvent.action === 'tocar_audio_selecionado') {
             const eventData = schedulerEvent as TocarAudioSelecionadoEvent;
             const node = findNodeByPath(eventData.filePath, libraryTree);
-            if (node && node.file && !node.isOffline) {
-                const duration = await getAudioDuration(node.file);
+            if (node && !node.isOffline) {
+                const duration = await getDurationFromPath(node.path);
                 const itemType = resolvePlaylistItemType(node);
                 const metadata = extractMetadataFromPath(node.path, node.name);
                 newItems.push({
@@ -1547,7 +1953,6 @@ export const App = () => {
                     name: `[EVENTO] ${metadata.title}`,
                     duration,
                     formattedDuration: formatDuration(duration),
-                    file: node.file,
                     path: node.path,
                     type: itemType,
                     transient: true,
@@ -1558,33 +1963,31 @@ export const App = () => {
             } else {
                 console.warn(`[Scheduler] Could not find file for event "${schedulerEvent.name}": ${eventData.filePath}`);
             }
+        } else if (schedulerEvent.action === 'tocar_stream_agendado') {
+            const eventData = schedulerEvent as TocarStreamAgendadoEvent;
+            if (eventData.streamName && eventData.streamUrl) {
+                const durationSeconds = eventData.duration ? eventData.duration * 60 : Infinity;
+                newItems.push({
+                    id: `evt_resolved_stream_${eventData.id}_${Date.now()}`,
+                    name: `[STREAM] ${eventData.streamName}`,
+                    path: eventData.streamUrl,
+                    duration: durationSeconds,
+                    formattedDuration: isFinite(durationSeconds) ? formatDuration(durationSeconds) : 'STREAM',
+                    type: 'music',
+                    isStream: true,
+                    isOffline: false, // FORCE ONLINE for Streams
+                    transient: true,
+                    event: schedulerEvent,
+                });
+            }
         }
     
-        setPlaylist(p => {
-            const index = p.findIndex(item => item.id === placeholder.id);
-            if (index > -1) {
-                const newPlaylist = [...p];
-                const loadBehavior = (schedulerEvent as CarregarPlaylistEvent)?.loadBehavior;
-    
-                if (schedulerEvent.action === 'carregar_playlist' && loadBehavior === 'clear') {
-                    return newItems;
-                }
-                if (schedulerEvent.action === 'carregar_playlist' && loadBehavior === 'append') {
-                    newPlaylist.splice(index, 1);
-                    return [...newPlaylist, ...newItems];
-                }
-    
-                newPlaylist.splice(index, 1, ...newItems);
-                if(newItems.length === 0) {
-                    console.warn(`[Scheduler] Could not resolve event "${schedulerEvent.name}". Removing placeholder.`);
-                }
-                return newPlaylist;
-            }
-            return p;
-        });
-    
-        return newItems.length > 0;
-    }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, handleStartVozDoBrasil, resolvePlaylistItemType]);
+        if (newItems.length > 0) {
+            return { newItems, updatedPlaylist: currentPlaylist };
+        }
+        
+        return { newItems: null, updatedPlaylist: currentPlaylist }; 
+    }, [playlist, libraryTree, weather, commercialContracts, generateTeaserItems, resolvePlaylistItemType]);
     
     useLayoutEffect(() => {
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -1596,8 +1999,34 @@ export const App = () => {
                 return;
             }
 
+            // --- LÓGICA PARA NOTAS/COMANDOS (STOP SET) ---
+            if (currentTrack.type === 'note') {
+                console.log("Nota/Comando encontrado na playlist: " + currentTrack.name);
+                
+                // Para a reprodução (Stop)
+                if (isPlaying) setIsPlaying(false);
+                setAutoPlay(false);
+                
+                // Reseta mostradores para 0
+                setCurrentTime(0);
+                setDuration(0);
+                
+                // Libera flag de transição
+                isChangingTrackRef.current = false;
+                return;
+            }
+
             try {
+                if (currentTrack.path === 'VOZ_DO_BRASIL_SPECIAL') {
+                    handleStartVozDoBrasil();
+                    setPlaylist(p => p.filter(item => item.id !== currentTrack.id));
+                    return;
+                }
+
                 if (currentTrack.duration > 0 && !currentTrack.isResolving) {
+                    // FIX: Set duration immediately to prevent "00:00" flash
+                    setDuration(currentTrack.duration);
+
                     if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
                         return; 
                     }
@@ -1624,36 +2053,53 @@ export const App = () => {
                 }
         
                 const activePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefA : playerPathRefB;
-                if (currentTrack.isStream) {
-                     activeAudio.src = currentTrack.path;
-                     activePlayerPathRef.current = currentTrack.path;
-                } else if (currentTrack.file) {
-                    if (activePlayerPathRef.current !== currentTrack.path) {
-                        activeAudio.src = URL.createObjectURL(currentTrack.file);
+                
+                // LÓGICA DEFINITIVA DE PROXY NATIVO (ATUALIZADA):
+                // Se for stream ou http/https, SEMPRE tenta usar o proxy do FFmpeg para garantir compatibilidade.
+                const isWebStream = currentTrack.isStream || currentTrack.path.startsWith('http://') || currentTrack.path.startsWith('https://');
+                
+                if (isWebStream) {
+                    if (window.electron && window.electron.getAudioProxyPort) {
+                        try {
+                            const port = await window.electron.getAudioProxyPort();
+                            // Adiciona timestamp para evitar cache e garantir nova conexão do FFmpeg
+                            const proxyUrl = `http://localhost:${port}/proxy?url=${encodeURIComponent(currentTrack.path)}&t=${Date.now()}`;
+                            console.log(`[Player] Usando MOTOR NATIVO (FFmpeg Proxy) para stream: ${proxyUrl}`);
+                            
+                            activeAudio.src = proxyUrl;
+                            activePlayerPathRef.current = proxyUrl;
+                        } catch (e) {
+                            console.error("[Player] Falha ao obter porta do proxy, tentando direto (pode falhar por CORS):", e);
+                            activeAudio.src = currentTrack.path;
+                            activePlayerPathRef.current = currentTrack.path;
+                        }
+                    } else {
+                        // Fallback para web sem Electron (vai falhar se tiver CORS ou formato incompatível)
+                        console.warn("[Player] Ambiente Web detectado: Proxy nativo indisponível. Tentando conexão direta.");
+                        activeAudio.src = currentTrack.path;
                         activePlayerPathRef.current = currentTrack.path;
                     }
-                } else {
-                     if (currentTrack.path && typeof currentTrack.path === 'string') {
-                         const fileUrl = toFileURL(currentTrack.path);
-                         if (fileUrl) {
-                            activeAudio.src = fileUrl;
-                            activePlayerPathRef.current = currentTrack.path;
-                         } else {
-                            console.warn("[Player] Caminho inválido para fallback file://", currentTrack.path);
-                            handleNextTrack(true);
-                            return;
-                         }
-                     } else {
-                        console.warn("Attempted to play a track without a file or stream URL:", currentTrack);
+                } else if (currentTrack.path && typeof currentTrack.path === 'string') {
+                    const fileUrl = toFileURL(currentTrack.path);
+                    if (fileUrl) {
+                        activeAudio.src = fileUrl;
+                        activePlayerPathRef.current = currentTrack.path;
+                    } else {
+                        console.warn("[Player] Invalid path for file:// fallback", currentTrack.path);
                         handleNextTrack(true);
                         return;
-                     }
+                    }
+                } else {
+                    console.warn("Attempted to play a track without a file or stream URL:", currentTrack);
+                    handleNextTrack(true);
+                    return;
                 }
         
                 if (currentTrack.isSnippet && currentTrack.snippetStartTime) {
                     activeAudio.currentTime = currentTrack.snippetStartTime;
                 } else {
-                     activeAudio.currentTime = 0;
+                     // Use Cue In point if detected, otherwise 0
+                     activeAudio.currentTime = currentTrack.cueIn || 0;
                 }
         
                 activeAudio.load();
@@ -1661,31 +2107,71 @@ export const App = () => {
                 setIsPlaying(true);
 
             } catch (error) {
-                console.error("Error playing audio in playTrack:", error);
+                console.error("Error playing audio in playTrack:", error, currentTrack);
                 setIsPlaying(false);
+                setConfirmation({
+                    title: "Playback Error",
+                    message: `Could not play "${currentTrack?.name}".\n\nThis might be an issue with the audio file, stream URL, or a server restriction (CORS).`,
+                    isAlert: true,
+                    onConfirm: () => {
+                        setConfirmation(null);
+                        setTimeout(() => handleNextTrack(true), 0);
+                    }
+                });
             } finally {
-                isChangingTrackRef.current = false; // Release lock after play starts or fails.
+                isChangingTrackRef.current = false; 
             }
         };
 
         const runPlayback = async () => {
-            if (autoPlay && currentTrackIndex > -1 && currentTrack && !isResolvingEvent) { // Note: isResolvingEvent is different from isChangingTrackRef
+            if (autoPlay && currentTrackIndex > -1 && currentTrack && !isResolvingEvent) {
                 setAutoPlay(false);
-
+        
                 if (currentTrack.type === 'event_placeholder' || currentTrack.type === 'bloco_comercial_placeholder') {
                     setIsResolvingEvent(true);
                     try {
-                        const resolutionSuccessful = await resolvePlaceholderAtIndex(currentTrackIndex);
-                        if (resolutionSuccessful) {
-                            const isClearAction = currentTrack.event?.action === 'carregar_playlist' && (currentTrack.event as CarregarPlaylistEvent).loadBehavior === 'clear';
-                            if (isClearAction) {
-                                setCurrentTrackIndex(0);
+                        const result = await resolvePlaceholderAtIndex(currentTrackIndex);
+        
+                        if (!result) {
+                            setIsResolvingEvent(false); 
+                            return;
+                        }
+        
+                        const { newItems, updatedPlaylist } = result;
+        
+                        if (newItems === null) {
+                            console.warn(`[Player] Failed to resolve "${currentTrack.name}". Skipping to next item.`);
+                            setPlaylist(updatedPlaylist.filter(p => p.id !== currentTrack.id)); 
+                            handleNextTrack(true);
+                        } else {
+                            const placeholder = updatedPlaylist[currentTrackIndex];
+                            const schedulerEvent = placeholder.event;
+                            
+                            const finalPlaylist = [...updatedPlaylist];
+                            const index = finalPlaylist.findIndex(item => item.id === placeholder.id);
+                            
+                            if (index > -1) {
+                                const loadBehavior = (schedulerEvent as CarregarPlaylistEvent)?.loadBehavior;
+        
+                                if (schedulerEvent?.action === 'carregar_playlist' && loadBehavior === 'clear') {
+                                    setPlaylist(newItems);
+                                    setCurrentTrackIndex(0);
+                                } else if (schedulerEvent?.action === 'carregar_playlist' && loadBehavior === 'append') {
+                                    finalPlaylist.splice(index, 1);
+                                    setPlaylist([...finalPlaylist, ...newItems]);
+                                } else {
+                                    finalPlaylist.splice(index, 1, ...newItems);
+                                    setPlaylist(finalPlaylist);
+                                }
+                            } else {
+                                setPlaylist(updatedPlaylist); 
                             }
-                            if (currentTrack.event?.action !== 'voz_brasil') {
+                            
+                            if (schedulerEvent?.action !== 'voz_brasil') {
+                                setAutoPlay(true);
+                            } else {
                                 setAutoPlay(true);
                             }
-                        } else {
-                            handleNextTrack(true);
                         }
                     } finally {
                         setIsResolvingEvent(false);
@@ -1697,13 +2183,24 @@ export const App = () => {
         };
 
         runPlayback();
-    }, [autoPlay, currentTrackIndex, currentTrack, isResolvingEvent, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath]);
+    }, [autoPlay, currentTrackIndex, isResolvingEvent, handleNextTrack, isVozBrasilActive, resolvePlaceholderAtIndex, ensureAudioContext, findCategoryForPath, findSubcategoryForPath, handleStartVozDoBrasil]);
 
     useEffect(() => {
-        // --- CONSOLIDATED TRANSITION LOGIC ---
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
         if (!isPlaying || !activeAudio || !isFinite(activeAudio.duration) || currentTrack?.isStream || isChangingTrackRef.current) {
+            // --- HANDLING STREAM DURATION ---
+            if (currentTrack?.isStream && isFinite(currentTrack.duration) && currentTrack.duration > 0 && isPlaying) {
+                if (activeAudio.currentTime >= currentTrack.duration) {
+                     console.log("Stream duration limit reached. Skipping.");
+                     handleNextTrack(true);
+                }
+            }
+            
             if (silenceDetectionRef.current) silenceDetectionRef.current.silenceStartTime = null;
+            return;
+        }
+
+        if (repeatMode === 'one') {
             return;
         }
     
@@ -1719,10 +2216,15 @@ export const App = () => {
              if (silenceDetectionRef.current) silenceDetectionRef.current.silenceStartTime = null;
             return;
         }
+        
+        // Não faz fade se a próxima faixa for uma NOTA (deve parar abruptamente no fim da atual)
+        if (nextTrack.type === 'note') {
+            return;
+        }
     
-        // --- 1. SILENCE DETECTION (PRIORITY) ---
-        if (fadeSettings.smartTransitionBySilence && currentTrack?.type === 'music') {
-            const analysisWindow = fadeSettings.jingleAnalysisWindow || 10;
+        if (fadeSettings.smartTransitionBySilence && currentTrack?.type === 'music' && !isMicActive) {
+            const analysisWindow = fadeSettings.jingleAnalysisWindow || 15; 
+            
             if (timeRemaining <= analysisWindow) {
                 const analyser = masterAnalyserNodeRef.current;
                 if (analyser) {
@@ -1739,15 +2241,16 @@ export const App = () => {
                     const db = 20 * Math.log10(rms || 0.0001);
     
                     const silenceThreshold = fadeSettings.jingleSilenceThreshold || -40;
-                    const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 2.0) * 1000;
+                    const maxSilenceDuration = (fadeSettings.maxSilenceDuration || 0.5) * 1000; 
                     const now = performance.now();
     
                     if (db < silenceThreshold) {
                         if (silenceDetectionRef.current.silenceStartTime === null) {
                             silenceDetectionRef.current.silenceStartTime = now;
                         } else if (now - (silenceDetectionRef.current.silenceStartTime || 0) >= maxSilenceDuration) {
+                            console.log(`[Smart Cue-Out] Silêncio detectado (${db.toFixed(1)}dB > ${maxSilenceDuration}ms). Pulando para próxima.`);
                             triggerSmartFade(nextTrack, nextPlayableIndex);
-                            return; // Exit: Smart fade was triggered
+                            return;
                         }
                     } else {
                         silenceDetectionRef.current.silenceStartTime = null;
@@ -1758,66 +2261,106 @@ export const App = () => {
             }
         }
     
-        // --- 2. TIME-BASED CROSSFADE (FALLBACK) ---
-        if (fadeSettings.enabled) {
-            const canTransition = currentTrack?.type === 'music' &&
-                nextTrack.type === 'music' &&
-                !currentTrack.isSnippet &&
-                !nextTrack.isSnippet &&
-                activeAudio.duration >= fadeSettings.minDuration &&
-                nextTrack.duration >= fadeSettings.minDuration;
-    
-            if (canTransition && timeRemaining <= fadeSettings.overlap) {
-                console.log(`[Transition] Crossfade por tempo iniciado para: "${currentTrack?.name}"`);
-                isChangingTrackRef.current = true;
-    
-                const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
-                const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
-                const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
-                const context = audioContextRef.current;
-    
-                if (!context || !inactiveAudio || !activeGain || !inactiveGain || (!nextTrack.file && !nextTrack.path)) {
-                    isChangingTrackRef.current = false;
-                    return;
-                }
-    
-                const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
+        // AUTO-TRIM: Check if we reached the Cue Out point (Mix Point)
+        const cueMixPoint = currentTrack.cueOut;
+        // If Cue Out exists, use it. Otherwise fall back to normal crossfade overlap logic.
+        const triggerTime = cueMixPoint ? cueMixPoint : (activeAudio.duration - fadeSettings.overlap);
+        
+        if (currentTime >= triggerTime) {
+             if (cueMixPoint) {
+                 // If using cue points, we can still crossfade if configured, but the trigger point is explicit
+                 // We trigger the next track immediately
+                 handleNextTrack(false);
+                 return;
+             }
+             
+             // Standard crossfade logic (if no Cue Point)
+             if (fadeSettings.enabled) {
+                const canTransition = currentTrack?.type === 'music' &&
+                    nextTrack.type === 'music' &&
+                    !currentTrack.isSnippet &&
+                    !nextTrack.isSnippet &&
+                    activeAudio.duration >= fadeSettings.minDuration &&
+                    nextTrack.duration >= fadeSettings.minDuration;
+        
+                if (canTransition && timeRemaining <= fadeSettings.overlap) {
+                    console.log(`[Transition] Crossfade started for: "${currentTrack?.name}"`);
+                    isChangingTrackRef.current = true;
+        
+                    const inactiveAudio = activePlayerRef.current === 'a' ? audioRefB.current : audioRefA.current;
+                    const activeGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefA.current : monitorPlayerGainNodeRefB.current;
+                    const inactiveGain = activePlayerRef.current === 'a' ? monitorPlayerGainNodeRefB.current : monitorPlayerGainNodeRefA.current;
+                    const context = audioContextRef.current;
+        
+                    if (!context || !inactiveAudio || !activeGain || !inactiveGain || (!nextTrack.path)) {
+                        isChangingTrackRef.current = false;
+                        return;
+                    }
+        
+                    const inactivePlayerPathRef = activePlayerRef.current === 'a' ? playerPathRefB : playerPathRefA;
 
-                if (nextTrack.file) {
-                    inactiveAudio.src = URL.createObjectURL(nextTrack.file);
-                } else if (nextTrack.path) {
-                    const fileUrl = toFileURL(nextTrack.path);
+                    // Use Proxy logic here too for seamless transitions
+                    let fileUrl = toFileURL(nextTrack.path);
+                    const isWebLink = nextTrack.path.startsWith('http://') || nextTrack.path.startsWith('https://');
+                    
+                    if (isWebLink && window.electron && window.electron.getAudioProxyPort) {
+                        (async () => {
+                             try {
+                                const port = await window.electron.getAudioProxyPort();
+                                const proxyUrl = `http://localhost:${port}/proxy?url=${encodeURIComponent(nextTrack.path)}&t=${Date.now()}`;
+                                inactiveAudio.src = proxyUrl;
+                                inactivePlayerPathRef.current = proxyUrl;
+                                startCrossfade();
+                             } catch (e) {
+                                if (fileUrl) inactiveAudio.src = fileUrl;
+                                else inactiveAudio.src = nextTrack.path; 
+                                inactivePlayerPathRef.current = nextTrack.path;
+                                startCrossfade();
+                             }
+                        })();
+                        return; // Async handling
+                    }
+
                     if (fileUrl) inactiveAudio.src = fileUrl;
+                    else inactiveAudio.src = nextTrack.path;
+                    inactivePlayerPathRef.current = nextTrack.path;
+        
+                    startCrossfade();
+
+                    function startCrossfade() {
+                        if (!inactiveAudio || !context || !activeGain || !inactiveGain || !activeAudio) return;
+                        
+                        // Respect Cue In for next track in crossfade too
+                        inactiveAudio.currentTime = nextTrack.cueIn || 0;
+                        inactiveAudio.play().catch(console.error);
+            
+                        const now = context.currentTime;
+                        const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
+                        const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
+            
+                        activeGain.gain.cancelScheduledValues(now);
+                        activeGain.gain.setValueAtTime(activeGain.gain.value, now);
+                        activeGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
+            
+                        inactiveGain.gain.cancelScheduledValues(now);
+                        inactiveGain.gain.setValueAtTime(0, now);
+                        inactiveGain.gain.linearRampToValueAtTime(targetVolume, now + fadeOutDuration);
+            
+                        setTimeout(() => {
+                            if (activeAudio) activeAudio.pause();
+                            setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
+                            setCurrentTime(0);
+                            // FIX: Set duration immediately
+                            setDuration(nextTrack.duration);
+                            setCurrentTrackIndex(nextPlayableIndex);
+                            activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
+                            isChangingTrackRef.current = false;
+                        }, fadeOutDuration * 1000);
+                    }
                 }
-                inactivePlayerPathRef.current = nextTrack.path;
-    
-                inactiveAudio.currentTime = 0;
-                inactiveAudio.play().catch(console.error);
-    
-                const now = context.currentTime;
-                const fadeOutDuration = Math.min(fadeSettings.fadeOut, timeRemaining);
-                const targetVolume = isDucking && duckingEnabled ? duckingVolume : volume;
-    
-                activeGain.gain.cancelScheduledValues(now);
-                activeGain.gain.setValueAtTime(activeGain.gain.value, now);
-                activeGain.gain.linearRampToValueAtTime(0, now + fadeOutDuration);
-    
-                inactiveGain.gain.cancelScheduledValues(now);
-                inactiveGain.gain.setValueAtTime(0, now);
-                inactiveGain.gain.linearRampToValueAtTime(targetVolume, now + fadeOutDuration);
-    
-                setTimeout(() => {
-                    if (activeAudio) activeAudio.pause();
-                    setPlayedTracks(prev => new Set(prev).add(currentTrack!.id));
-                    setCurrentTime(0);
-                    setDuration(0);
-                    setCurrentTrackIndex(nextPlayableIndex);
-                    activePlayerRef.current = activePlayerRef.current === 'a' ? 'b' : 'a';
-                    isChangingTrackRef.current = false;
-                }, fadeOutDuration * 1000);
             }
         }
-    }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, triggerSmartFade, isDucking, duckingEnabled, volume]);
+    }, [currentTime, isPlaying, currentTrack, fadeSettings, playlist, currentTrackIndex, handleNextTrack, triggerSmartFade, isDucking, duckingEnabled, volume, repeatMode, isMicActive]);
 
     const handlePlayerError = (e: React.SyntheticEvent<HTMLAudioElement>) => {
         const error = e.currentTarget.error;
@@ -1825,8 +2368,8 @@ export const App = () => {
     
         if (currentTrack?.isStream) {
             setConfirmation({
-                title: "Erro de Stream",
-                message: `Não foi possível carregar o stream "${currentTrack.name}". Verifique a URL e a conexão.`,
+                title: "Stream Error",
+                message: `Could not load stream "${currentTrack.name}". Check URL and connection.`,
                 isAlert: true,
                 onConfirm: () => {
                     setConfirmation(null);
@@ -1852,15 +2395,16 @@ export const App = () => {
 
     const handleFileDrop = useCallback(async (dataTransfer: DataTransfer, dropIndex: number) => {
         const path = dataTransfer.getData('application/x-roadic-node-path');
-        const nodeType = dataTransfer.getData('application/x-roadic-node-type');
         if (!path) return;
     
         const node = findNodeByPath(path, libraryTree);
         if (!node) return;
     
         const filesToAdd: FileNode[] = node.type === 'folder' 
-            ? flattenFolder(node).filter(f => f.type === 'file') 
-            : [node];
+            ? flattenFolder(node).filter(f => f.type === 'file' && !f.isOffline) 
+            : (node.type === 'file' && !node.isOffline) ? [node] : [];
+            
+        if (filesToAdd.length === 0) return;
             
         const pathCounter = new Map<string, number>();
         playlist.forEach(item => {
@@ -1868,100 +2412,186 @@ export const App = () => {
         });
     
         const newItemsPromises = filesToAdd.map(async (fileNode): Promise<PlaylistItem | null> => {
-            if (!fileNode.file) return null;
-            
             const count = (pathCounter.get(fileNode.path) || 0) + 1;
             pathCounter.set(fileNode.path, count);
             const deterministicId = `pl_item_${fileNode.path}_${count}`;
             
-            const duration = await getAudioDuration(fileNode.file);
+            const duration = await getDurationFromPath(fileNode.path);
             const metadata = extractMetadataFromPath(fileNode.path, fileNode.name);
             const itemType = resolvePlaylistItemType(fileNode);
             const name = itemType === 'vignette' ? `[VINHETA] ${fileNode.name}` : itemType === 'commercial' ? `[COMERCIAL] ${fileNode.name}` : metadata.title;
             const sourceFolderPath = fileNode.path.includes('/') ? fileNode.path.substring(0, fileNode.path.lastIndexOf('/')) : fileNode.path;
+            
+            // Fetch Tags
+            const tags = await db.getTagsForFile(fileNode.path);
     
             return {
                 id: deterministicId, name, duration,
                 formattedDuration: formatDuration(duration),
-                file: fileNode.file, path: fileNode.path, type: itemType,
+                path: fileNode.path, type: itemType,
                 artist: metadata.artist, album: metadata.album,
                 sourceFolderPath,
+                cueStatus: 'pending',
+                tags // Add Tags Here
             };
         });
 
         const newItems = (await Promise.all(newItemsPromises)).filter((i): i is PlaylistItem => i !== null);
         if (newItems.length === 0) return;
     
-        if (nodeType === 'folder') {
-            const existingPlaylistArtists = new Set<string>();
-            playlist.forEach(item => {
-                if (item.type === 'music' && item.artist) {
-                    getArtistsFromString(item.artist).forEach(artist => existingPlaylistArtists.add(artist.toLowerCase().trim()));
-                }
-            });
-
-            const artistsInThisDrop = new Set<string>();
-            const duplicateArtistItems: PlaylistItem[] = [];
-
-            for (const newItem of newItems) {
-                if (newItem.type === 'music' && newItem.artist) {
-                    const currentItemArtists = getArtistsFromString(newItem.artist).map(a => a.toLowerCase().trim());
-                    const isDuplicate = currentItemArtists.some(artist => 
-                        existingPlaylistArtists.has(artist) || artistsInThisDrop.has(artist)
-                    );
-
-                    if (isDuplicate) {
-                        duplicateArtistItems.push(newItem);
-                    }
-                    currentItemArtists.forEach(artist => artistsInThisDrop.add(artist));
-                }
-            }
-
-            if (duplicateArtistItems.length > 0) {
-                const duplicateIds = new Set(duplicateArtistItems.map(t => t.id));
-                setConfirmation({
-                    title: "Artistas Repetidos Encontrados",
-                    message: `Foram encontrados ${duplicateArtistItems.length} áudios com artistas que já existem na playlist ou na pasta adicionada. Deseja marcá-los para serem pulados automaticamente?`,
-                    confirmText: "Sim, marcar",
-                    cancelText: "Não, manter",
-                    onConfirm: () => {
-                        const itemsToInsert = newItems.map(item => 
-                            duplicateIds.has(item.id) ? { ...item, isDuplicate: true } : item
+        // Helper to add items to playlist state
+        const insertItems = (items: PlaylistItem[]) => {
+             if (node.type === 'folder') {
+                const existingPlaylistArtists = new Set<string>();
+                playlist.forEach(item => {
+                    if (item.type === 'music' && item.artist) {
+                        getArtistsFromString(item.artist).forEach(artist => 
+                            // Store normalized version
+                            existingPlaylistArtists.add(normalizeText(artist))
                         );
-                        setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...itemsToInsert); return newP; });
-                        setConfirmation(null);
-                    },
-                    onCancel: () => {
-                        setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
-                        setConfirmation(null);
-                    },
+                    }
                 });
-                return;
-            }
-            
-            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
 
-        } else {
-            const item = newItems[0];
-            const doesPathExist = playlist.some(pItem => normPath(pItem.path) === normPath(item.path));
-            if (doesPathExist) {
-                setConfirmation({
-                    title: "Áudio Duplicado",
-                    message: `O áudio "${item.name}" já existe na playlist. Deseja inserir mesmo assim?`,
-                    onConfirm: () => {
-                        setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
-                        setConfirmation(null);
-                    },
-                    onCancel: () => setConfirmation(null)
-                });
-                return;
+                const artistsInThisDrop = new Set<string>();
+                const duplicateArtistItems: PlaylistItem[] = [];
+
+                for (const newItem of items) {
+                    if (newItem.type === 'music' && newItem.artist) {
+                        const currentItemArtists = getArtistsFromString(newItem.artist);
+                        const isDuplicate = currentItemArtists.some(artist => 
+                            existingPlaylistArtists.has(normalizeText(artist)) || artistsInThisDrop.has(normalizeText(artist))
+                        );
+
+                        if (isDuplicate) {
+                            duplicateArtistItems.push(newItem);
+                        }
+                        currentItemArtists.forEach(artist => artistsInThisDrop.add(normalizeText(artist)));
+                    }
+                }
+
+                if (duplicateArtistItems.length > 0) {
+                    const duplicateIds = new Set(duplicateArtistItems.map(t => t.id));
+                    setConfirmation({
+                        title: "Artistas Repetidos Encontrados",
+                        message: `Foram encontrados ${duplicateArtistItems.length} áudios com artistas que já existem na playlist ou na pasta adicionada. Deseja marcá-los para serem pulados automaticamente?`,
+                        confirmText: "Sim, marcar",
+                        cancelText: "Não, manter",
+                        onConfirm: () => {
+                            // Insert ALL, marking duplicates
+                            const itemsToInsert = items.map(item => 
+                                duplicateIds.has(item.id) ? { ...item, isDuplicate: true } : item
+                            );
+                            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...itemsToInsert); return newP; });
+                            setConfirmation(null);
+                        },
+                        onCancel: () => {
+                             // Insert ALL as normal (operator chose to keep them playable)
+                            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...items); return newP; });
+                            setConfirmation(null);
+                        },
+                    });
+                    return;
+                }
+                setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...items); return newP; });
+            } else {
+                const item = items[0];
+                const doesPathExist = playlist.some(pItem => normPath(pItem.path) === normPath(item.path));
+                if (doesPathExist) {
+                    setConfirmation({
+                        title: "Áudio Duplicado",
+                        message: `O áudio "${item.name}" já existe na playlist. Deseja inserir mesmo assim?`,
+                        onConfirm: () => {
+                            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...items); return newP; });
+                            setConfirmation(null);
+                        },
+                        onCancel: () => setConfirmation(null)
+                    });
+                    return;
+                }
+                setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...items); return newP; });
             }
-    
-            setPlaylist(p => { const newP = [...p]; newP.splice(dropIndex, 0, ...newItems); return newP; });
         }
-    }, [playlist, libraryTree, resolvePlaylistItemType]);
+
+        // First, add items to playlist immediately so user sees them
+        insertItems(newItems);
+
+        // Then, process Cue Points in background
+        ensureAudioContext();
+        const ctx = audioContextRef.current;
+        if (ctx) {
+            // Process items sequentially to not freeze UI with heavy decoding
+            (async () => {
+                for (const item of newItems) {
+                    try {
+                        if (item.isOffline) continue;
+                        // Skip if it's a stream or placeholder
+                        if (item.isStream || item.type.includes('placeholder')) continue;
+
+                        console.log(`[Auto-Cue] Analisando: ${item.name}`);
+                        const cues = await detectCuePoints(item.path, ctx);
+                        
+                        if (cues.duration > 0) {
+                            console.log(`[Auto-Cue] ${item.name} -> CueIn: ${cues.cueIn.toFixed(2)}s, CueOut: ${cues.cueOut.toFixed(2)}s`);
+                            
+                            // Update the item in the playlist state
+                            setPlaylist(prev => prev.map(p => {
+                                if (p.id === item.id) {
+                                    return {
+                                        ...p,
+                                        cueIn: cues.cueIn,
+                                        cueOut: cues.cueOut,
+                                        cueStatus: 'done'
+                                    };
+                                }
+                                return p;
+                            }));
+                        }
+                    } catch (e) {
+                        console.error(`[Auto-Cue] Erro ao analisar ${item.name}`, e);
+                    }
+                    // Small delay to yield to main thread
+                    await new Promise(r => setTimeout(r, 50)); 
+                }
+            })();
+        }
+
+    }, [playlist, libraryTree, resolvePlaylistItemType, ensureAudioContext]);
+
+    // --- REFRESH TAGS CALLBACK ---
+    const handleTagsUpdated = useCallback(async (filePath?: string) => {
+        // If specific file, update efficiently
+        if (filePath) {
+            const updatedTags = await db.getTagsForFile(filePath);
+            setPlaylist(prev => prev.map(item => {
+                if (normPath(item.path) === normPath(filePath)) {
+                    return { ...item, tags: updatedTags };
+                }
+                return item;
+            }));
+            setFileTagsMap(prev => {
+                const newMap = new Map(prev);
+                if (updatedTags.length > 0) newMap.set(normPath(filePath), updatedTags);
+                else newMap.delete(normPath(filePath));
+                return newMap;
+            });
+        } else {
+            // Reload all if unspecified (bulk update)
+            await refreshTagsMap();
+            
+            // Also refresh playlist items that might have been affected
+            // This is heavier but safer for bulk updates
+            const currentPlaylist = [...playlist];
+            const promises = currentPlaylist.map(async item => {
+                if (!item.path || item.isStream) return item;
+                const tags = await db.getTagsForFile(item.path);
+                return { ...item, tags };
+            });
+            const refreshedPlaylist = await Promise.all(promises);
+            setPlaylist(refreshedPlaylist);
+        }
+    }, [playlist]); // Playlist dependency needed if we refresh it here
+
     
-    // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleClearPlaylist = () => {
         setConfirmation({
             title: "Limpar Playlist",
@@ -2011,7 +2641,6 @@ export const App = () => {
         });
     }, [playlist, currentTrackIndex]);
 
-    // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleClearPlayedTracks = useCallback(() => {
         setPlaylist(prevPlaylist => {
             const currentPlayingTrack = prevPlaylist[currentTrackIndex];
@@ -2024,7 +2653,6 @@ export const App = () => {
                 ? newPlaylist.findIndex(item => item.id === currentPlayingTrack.id) 
                 : -1;
     
-            // Atualiza o estado do índice da faixa separadamente se necessário
             setCurrentTrackIndex(newCurrentTrackIndex);
     
             return newPlaylist;
@@ -2064,18 +2692,23 @@ export const App = () => {
             return;
         }
     
-        const vignetteFiles = flattenFolder(vignetteFolder).filter(f => f.type === 'file' && f.file);
+        const vignetteFiles = flattenFolder(vignetteFolder).filter(f => f.type === 'file' && !f.isOffline);
         if (vignetteFiles.length === 0) return;
     
         const vignetteItemsWithDuration = await Promise.all(
             vignetteFiles.map(async (vignetteFileNode): Promise<PlaylistItem | null> => {
-                if (!vignetteFileNode.file) return null;
-                const duration = await getAudioDuration(vignetteFileNode.file);
+                const duration = await getDurationFromPath(vignetteFileNode.path);
+
+                // FIX STARTS HERE
+                const tags = await db.getTagsForFile(vignetteFileNode.path);
+                // FIX ENDS HERE
+
                 return {
                     id: `vignette_item_${vignetteFileNode.path}_${Math.random()}`,
                     name: `[VINHETA] ${vignetteFileNode.name}`,
                     duration, formattedDuration: formatDuration(duration),
-                    file: vignetteFileNode.file, path: vignetteFileNode.path, type: 'vignette' as const,
+                    path: vignetteFileNode.path, type: 'vignette' as const,
+                    tags // Add tags
                 };
             })
         ).then(items => items.filter((i): i is PlaylistItem => i !== null));
@@ -2092,21 +2725,17 @@ export const App = () => {
         const firstMusicIndex = toProcessPart.findIndex(item => item.type === 'music' && !item.isSnippet);
     
         if (firstMusicIndex !== -1) {
-            // Adiciona a primeira vinheta antes da primeira música encontrada na parte a ser processada
             for (let i = 0; i < firstMusicIndex; i++) {
                 processedPlaylistPart.push(toProcessPart[i]);
             }
             processedPlaylistPart.push(getRandomVignette());
     
-            // Continua a partir da primeira música
             for (let i = firstMusicIndex; i < toProcessPart.length; i++) {
                 const item = toProcessPart[i];
                 processedPlaylistPart.push(item);
                 if (item.type === 'music' && !item.isSnippet) {
                     musicCounter++;
-                    // Adiciona vinhetas subsequentes de acordo com a frequência
                     if (musicCounter > 0 && musicCounter % frequency === 0) {
-                        // Verifica se o próximo item não é o último para não adicionar vinheta no final
                         const nextMusic = toProcessPart.slice(i + 1).find(p => p.type === 'music' && !p.isSnippet);
                         if (nextMusic) {
                             processedPlaylistPart.push(getRandomVignette());
@@ -2115,151 +2744,48 @@ export const App = () => {
                 }
             }
         } else {
-            // Se não houver músicas na parte a ser processada, não faz nada
             processedPlaylistPart.push(...toProcessPart);
         }
     
         setPlaylist([...untouchedPart, ...processedPlaylistPart]);
     };
+
+    // --- FUNCTION TO INSERT NOTE ITEM ---
+    const handleInsertNote = (text: string) => {
+        const newItem: PlaylistItem = {
+            id: `note_${Date.now()}`,
+            name: `[NOTA] ${text}`,
+            duration: 0,
+            formattedDuration: 'PAUSE',
+            path: '',
+            type: 'note',
+            isOffline: false,
+        };
+
+        const insertIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : playlist.length;
+        setPlaylist(prev => {
+            const newPlaylist = [...prev];
+            newPlaylist.splice(insertIndex, 0, newItem);
+            return newPlaylist;
+        });
+    };
     
-    useEffect(() => {
-        if (categorizedHandles.size === 0) {
-            setLibraryTree({});
-            return;
-        };
-
-        const processHandlesAndHydrate = async () => {
-            console.log("Starting hydration process with permission checks...");
-            const newTree: LibraryTree = {};
-            const allFilesMap = new Map<string, File>();
-
-            for (const [category, handles] of categorizedHandles.entries()) {
-                if (category === 'Músicas') {
-                    const musicSubcategories: MusicSubcategories = {};
-                    for (const handle of handles) {
-                        try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
-                            const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
-                            if (!musicSubcategories[subcategory]) musicSubcategories[subcategory] = [];
-
-                            if (permission === 'granted') {
-                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                                musicSubcategories[subcategory].push(rootNode);
-                                filesMap.forEach((file, path) => allFilesMap.set(normPath(path), file));
-                            } else {
-                                console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
-                                musicSubcategories[subcategory].push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
-                            }
-                        } catch (error) {
-                             console.error(`Error processing handle ${handle.name}:`, error);
-                             const subcategory = folderSubcategoryMap[handle.name] || 'Outras Músicas';
-                             if (!musicSubcategories[subcategory]) musicSubcategories[subcategory] = [];
-                             musicSubcategories[subcategory].push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
-                        }
-                    }
-                    Object.values(musicSubcategories).forEach(sub => sub.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' })));
-                    newTree[category] = musicSubcategories;
-
-                } else {
-                    const categoryNodes: FileNode[] = [];
-                    for (const handle of handles) {
-                        try {
-                            const permission = await handle.queryPermission({ mode: 'read' });
-                            if (permission === 'granted') {
-                                const { rootNode, filesMap } = await buildTreeFromHandle(handle);
-                                categoryNodes.push(rootNode);
-                                filesMap.forEach((file, path) => allFilesMap.set(path, file));
-                            } else {
-                                console.warn(`Permission not granted for ${handle.name}. Creating offline placeholder.`);
-                                categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
-                            }
-                        } catch (error) {
-                             console.error(`Error processing handle ${handle.name}:`, error);
-                            categoryNodes.push({ name: handle.name, type: 'folder', path: handle.name, children: [], isOffline: true });
-                        }
-                    }
-                    if (categoryNodes.length > 0) {
-                        categoryNodes.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
-                        newTree[category] = categoryNodes;
-                    }
-                }
-            }
-
-            // Hydrate the tree with file objects
-            const hydrateTree = (nodes: FileNode[]): FileNode[] => {
-                return nodes.map(node => {
-                    if (node.type === 'file') {
-                        const file = allFilesMap.get(normPath(node.path));
-                        return { ...node, file: file || undefined, isOffline: !file };
-                    }
-                    if (node.children) {
-                        return { ...node, children: hydrateTree(node.children) };
-                    }
-                    return node;
-                });
-            };
-
-            for (const category in newTree) {
-                const content = newTree[category];
-                if (Array.isArray(content)) {
-                    newTree[category] = hydrateTree(content);
-                } else {
-                    for (const subcategory in content) {
-                        (newTree[category] as MusicSubcategories)[subcategory] = hydrateTree(content[subcategory]);
-                    }
-                }
-            }
-
-            setLibraryTree(newTree);
-
-            const hydrateItems = async <T extends { path: string | null }>(items: T[], createObjectUrl: boolean): Promise<T[]> => {
-                const hydrationPromises = items.map(async (item) => {
-                    if (!item.path) return { ...item, isOffline: true };
-                    const file = allFilesMap.get(normPath(item.path));
-                    if (file) {
-                        const duration = await getAudioDuration(file);
-                        if (createObjectUrl && 'num' in item) {
-                            setCartObjectUrls(urls => {
-                                const newUrls = { ...urls };
-                                const padNum = (item as any).num;
-                                if (newUrls[padNum]) URL.revokeObjectURL(newUrls[padNum]);
-                                newUrls[padNum] = URL.createObjectURL(file);
-                                return newUrls;
-                            });
-                        }
-                        const metadata = 'name' in item ? extractMetadataFromPath(item.path, (item as any).name) : {};
-                        return { ...item, file, isOffline: false, duration, totalDuration: duration, formattedDuration: formatDuration(duration), ...metadata };
-                    }
-                    return { ...item, isOffline: true };
-                });
-                return Promise.all(hydrationPromises);
-            };
-            
-            setPlaylist(await hydrateItems(playlist, false) as PlaylistItem[]);
-            setCartPads(await hydrateItems(cartPads, true) as CartPadType[]);
-            
-            console.log("Hydration process finished.");
-        };
-
-        processHandlesAndHydrate();
-    }, [categorizedHandles, folderSubcategoryMap]);
-
-    const addFolderWithMetadata = async (handle: FileSystemDirectoryHandle, category: string, subcategory?: string) => {
+    const addPathWithMetadata = async (path: string, category: string, subcategory?: string) => {
         if (category === 'Músicas' && subcategory) {
-            setFolderSubcategoryMap(prev => ({ ...prev, [handle.name]: subcategory }));
+            setFolderSubcategoryMap(prev => ({ ...prev, [path.split(/[\\\/]/).pop() || path]: subcategory }));
         }
     
-        const newCategorizedHandles = new Map(categorizedHandles);
-        const currentHandles = newCategorizedHandles.get(category) || [];
-        const newHandles = [...currentHandles, handle];
-        newCategorizedHandles.set(category, newHandles);
+        const newCategorizedPaths = new Map(categorizedPaths);
+        const currentPaths = newCategorizedPaths.get(category) || [];
+        const newPaths = [...currentPaths, path];
+        newCategorizedPaths.set(category, newPaths);
 
         try {
-            await db.saveCategorizedHandles(category, newHandles);
-            setCategorizedHandles(newCategorizedHandles);
+            await db.saveCategorizedPaths(category, newPaths);
+            setCategorizedPaths(newCategorizedPaths);
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            console.error("Failed to save new handles:", error);
+            console.error("Failed to save new paths:", error);
             setConfirmation({
                 title: "Erro ao Salvar",
                 message: `Não foi possível salvar a pasta na base de dados. O erro foi: ${errorMessage}`,
@@ -2269,27 +2795,23 @@ export const App = () => {
         }
     };
 
-    const promptForFolder = async (category: string, subcategory?: string) => {
+    const promptForPath = async (category: string, subcategory?: string) => {
+        if (!window.electron) return;
         try {
-            const handle = await window.showDirectoryPicker();
-            
-            const allHandles = Array.from(categorizedHandles.values()).flat();
-            const isSamePromises = allHandles.map(h => h.isSameEntry(handle));
-            const sameResults = await Promise.all(isSamePromises);
-            const isAlreadyConnected = sameResults.some(isSame => isSame);
+            const path = await window.electron.selectFolder();
+            if (!path) return;
+
+            const normalizedPath = normPath(path);
+            const allPaths = Array.from(categorizedPaths.values()).flat().map(normPath);
     
-            if (isAlreadyConnected) {
-                setConfirmation({ title: "Pasta Duplicada", message: `A pasta "${handle.name}" já foi adicionada à biblioteca.`, isAlert: true, onConfirm: () => setConfirmation(null) });
+            if (allPaths.includes(normalizedPath)) {
+                setConfirmation({ title: "Pasta Duplicada", message: `A pasta "${path}" já foi adicionada à biblioteca.`, isAlert: true, onConfirm: () => setConfirmation(null) });
                 return;
             }
     
-            addFolderWithMetadata(handle, category, subcategory);
+            addPathWithMetadata(path, category, subcategory);
         } catch (err) {
-            if (err instanceof DOMException && err.name === 'AbortError') {
-                console.log("User cancelled directory picker.");
-            } else {
-                console.error("Error picking directory:", err);
-            }
+            console.error("Error picking directory:", err);
         }
     };
     
@@ -2299,64 +2821,37 @@ export const App = () => {
             setCategoryForSubcategorization('Músicas');
             setIsSubcategoryModalOpen(true);
         } else {
-            promptForFolder(category);
+            promptForPath(category);
         }
     };
     
     const handleSubcategoryConfirmed = (subcategory: string) => {
         setIsSubcategoryModalOpen(false);
         if (categoryForSubcategorization) {
-            promptForFolder(categoryForSubcategorization, subcategory);
+            promptForPath(categoryForSubcategorization, subcategory);
         }
         setCategoryForSubcategorization(null);
     };
 
-    const handleRemoveCategorizedFolder = async (category: string, handleToRemove: FileSystemDirectoryHandle) => {
-        const newCategorizedHandles = new Map(categorizedHandles);
-        const currentHandles = newCategorizedHandles.get(category) || [];
-        const newHandles = currentHandles.filter(h => h.name !== handleToRemove.name);
+    const handleRemoveCategorizedFolder = async (category: string, pathToRemove: string) => {
+        const newCategorizedPaths = new Map(categorizedPaths);
+        const currentPaths = newCategorizedPaths.get(category) || [];
+        const newPaths = currentPaths.filter(p => normPath(p) !== normPath(pathToRemove));
 
-        newCategorizedHandles.set(category, newHandles);
-        if (newHandles.length === 0) {
-            newCategorizedHandles.delete(category);
+        newCategorizedPaths.set(category, newPaths);
+        if (newPaths.length === 0) {
+            newCategorizedPaths.delete(category);
         }
 
         try {
-            await db.saveCategorizedHandles(category, newHandles);
-            setCategorizedHandles(newCategorizedHandles);
+            await db.saveCategorizedPaths(category, newPaths);
+            setCategorizedPaths(newCategorizedPaths);
         } catch (error) {
-            console.error("Failed to update handles after removal:", error);
-            setCategorizedHandles(categorizedHandles);
+            console.error("Failed to update paths after removal:", error);
+            setCategorizedPaths(categorizedPaths); // Revert on failure
         }
     };
 
-    const handleRequestPermission = useCallback(async (node: FileNode) => {
-        const rootFolderName = normPath(node.path).split('/')[0];
-        let rootHandle: FileSystemDirectoryHandle | undefined;
-        for (const handles of categorizedHandles.values()) {
-            const found = handles.find(h => normPath(h.name) === rootFolderName);
-            if (found) {
-                rootHandle = found;
-                break;
-            }
-        }
-
-        if (!rootHandle) {
-            setConfirmation({ title: "Erro", message: "Não foi possível encontrar a pasta raiz para solicitar permissão.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            return;
-        }
-
-        try {
-            const permission = await rootHandle.requestPermission({ mode: 'read' });
-            if (permission === 'granted') {
-                setCategorizedHandles(prev => new Map(prev));
-            } else {
-                setConfirmation({ title: "Permissão Negada", message: "O acesso à pasta foi negado. A pasta continuará indisponível.", isAlert: true, onConfirm: () => setConfirmation(null) });
-            }
-        } catch (err) {
-            console.error("Error requesting permission:", err);
-        }
-    }, [categorizedHandles]);
 
     const handleContextMenu = (e: React.MouseEvent, target: any) => {
         e.preventDefault();
@@ -2364,13 +2859,20 @@ export const App = () => {
         let actions: { id: string, label: string, icon: string, type?: 'destructive' }[] = [];
         
         if (target && typeof target === 'object' && 'id' in target && 'formattedDuration' in target) {
+            // ... PlaylistItem context menu logic ...
             const item = target as PlaylistItem;
             const isActuallyPlayed = playedTracks.has(item.id);
             const isCurrentlyPlaying = item.id === currentTrack?.id;
             const isMarkedAsPlayed = item.isDuplicate === true;
 
+            if (!isCurrentlyPlaying && !item.isStream && !item.isOffline && item.type !== 'note') {
+                actions.push({ id: 'cue_track', label: 'Pré-escuta de áudio', icon: 'hearing' });
+            }
+
             if (item.type === 'music' && !isCurrentlyPlaying) {
                 actions.push({ id: 'copilot_research', label: 'Pesquisar Conteúdo (IA)', icon: 'support_agent' });
+                // Add Tag Editor for PlaylistItem
+                actions.push({ id: 'edit_tags', label: 'Editar Tags', icon: 'label' });
             }
 
             if (isCurrentlyPlaying) {
@@ -2385,10 +2887,21 @@ export const App = () => {
             }
         } else if (target && typeof target === 'object' && 'num' in target && 'key' in target) {
             const pad = target as CartPadType;
-            if (pad.file) {
+            if (pad.path) {
                  actions.push({ id: 'clear_cart_pad', label: 'Limpar Pad', icon: 'delete', type: 'destructive' });
             }
         } else if (target && typeof target === 'object' && 'path' in target && !('id' in target)) {
+            // FileNode
+            const node = target as FileNode;
+            if (node.type === 'file') {
+                const category = findCategoryForPath(node.path);
+                if (category === 'Músicas') {
+                    actions.push({ id: 'edit_tags', label: 'Editar Tags', icon: 'label' });
+                }
+            } else if (node.type === 'folder') {
+                // ADDED: Folder Context Menu Option
+                actions.push({ id: 'bulk_tag_edit', label: 'Editar Tags em Massa', icon: 'library_add' });
+            }
             actions.push({ id: 'remove_from_library', label: 'Desconectar Pasta da Biblioteca', icon: 'link_off', type: 'destructive' });
         } else {
             return; 
@@ -2400,7 +2913,9 @@ export const App = () => {
     };
 
     const handleContextMenuAction = (actionId: string, target: any) => {
-        if (actionId === 'copilot_research') {
+        if (actionId === 'cue_track') {
+            handleCueTrack(target as PlaylistItem);
+        } else if (actionId === 'copilot_research') {
             const item = target as PlaylistItem;
             setCoPilotModalConfig({
                 mode: 'CONTENT_ASSISTANT',
@@ -2414,6 +2929,35 @@ export const App = () => {
         } else if (actionId === 'release_to_play') {
             const item = target as PlaylistItem;
             setPlaylist(p => p.map(i => i.id === item.id ? { ...i, isDuplicate: false } : i));
+        } else if (actionId === 'edit_tags') {
+            // Determine if target is PlaylistItem or FileNode
+            const path = 'path' in target ? target.path : null;
+            const name = 'name' in target ? target.name : 'Desconhecido';
+            
+            if (path) {
+                setTagEditorTarget({ path, name });
+                setIsFileTagEditorOpen(true);
+            }
+        } else if (actionId === 'bulk_tag_edit') {
+            // Handle Folder Bulk Tagging
+            const node = target as FileNode;
+            if (node.type === 'folder') {
+                // Find all files in this folder and subfolders
+                const allFiles = flattenFolder(node).filter(f => f.type === 'file' && !f.isOffline);
+                const paths = allFiles.map(f => f.path);
+                
+                if (paths.length > 0) {
+                    setBulkTagTargets(paths);
+                    setIsBulkTagEditorOpen(true);
+                } else {
+                     setConfirmation({
+                        title: "Pasta Vazia",
+                        message: "Esta pasta não contém arquivos de áudio válidos para etiquetar.",
+                        isAlert: true,
+                        onConfirm: () => setConfirmation(null),
+                    });
+                }
+            }
         } else if (actionId === 'delete_from_playlist') {
             const item = target as PlaylistItem;
             if (item.id === currentTrack?.id) {
@@ -2464,34 +3008,30 @@ export const App = () => {
             }
 
             const pathParts = normPath(node.path).split('/').filter(Boolean);
-            const rootFolderName = pathParts[0];
+            const rootPath = pathParts[0];
 
-            let rootHandleToRemove: FileSystemDirectoryHandle | undefined;
             let categoryOfRoot: string | undefined;
 
-            for (const [category, handles] of categorizedHandles.entries()) {
-                const found = handles.find(h => normPath(h.name) === rootFolderName);
-                if (found) {
-                    rootHandleToRemove = found;
+            for (const [category, paths] of categorizedPaths.entries()) {
+                if (paths.some(p => normPath(p).startsWith(rootPath))) {
                     categoryOfRoot = category;
                     break;
                 }
             }
 
-            if (!rootHandleToRemove || !categoryOfRoot) {
+            if (!categoryOfRoot) {
                 setConfirmation({ title: "Erro", message: "Não foi possível encontrar a pasta raiz conectada para este item.", isAlert: true, onConfirm: () => setConfirmation(null)});
                 return;
             }
             
-            const finalRootHandleToRemove = rootHandleToRemove;
             const finalCategoryOfRoot = categoryOfRoot;
 
             setConfirmation({
                 title: "Desconectar Pasta",
-                message: `Tem certeza que deseja desconectar a pasta "${finalRootHandleToRemove.name}" da biblioteca?\n\nEsta ação não exclui nenhum arquivo do seu computador.`,
+                message: `Tem certeza que deseja desconectar a pasta "${node.name}" da biblioteca?\n\nEsta ação não exclui nenhum arquivo do seu computador.`,
                 onConfirm: async () => {
                     setConfirmation(null);
-                    await handleRemoveCategorizedFolder(finalCategoryOfRoot, finalRootHandleToRemove);
+                    await handleRemoveCategorizedFolder(finalCategoryOfRoot, node.path);
                 },
                 confirmButtonClass: 'btn-confirm-delete'
             });
@@ -2503,7 +3043,7 @@ export const App = () => {
                 onConfirm: () => {
                      setCartPads(prev => prev.map(p => 
                         p.num === pad.num 
-                            ? { ...p, file: null, path: null, name: `Pad ${p.num}`, totalDuration: 0, currentTime: 0, isPlaying: false, isOffline: false }
+                            ? { ...p, path: null, name: `Pad ${p.num}`, totalDuration: 0, currentTime: 0, isPlaying: false, isOffline: false }
                             : p
                     ));
                     setCartObjectUrls(prev => {
@@ -2549,23 +3089,33 @@ export const App = () => {
             });
             return;
         }
-        
-        const simplifiedPlaylist = playlist.map(item => ({ path: item.path, type: item.type, name: item.name }));
-        const blob = new Blob([JSON.stringify(simplifiedPlaylist, null, 2)], { type: 'application/json' });
-
-        try {
-            const handle = await window.showSaveFilePicker({
-                suggestedName: 'playlist.rpl',
-                types: [{
-                    description: 'Roadic Playlist File',
-                    accept: { 'application/json': ['.rpl'] },
-                }],
+    
+        if (!window.electron) {
+             setConfirmation({
+                title: "Erro de Ambiente",
+                message: "A função de salvar não está disponível neste ambiente.",
+                isAlert: true,
+                onConfirm: () => setConfirmation(null)
             });
-            const writable = await handle.createWritable();
-            await writable.write(blob);
-            await writable.close();
-        } catch (error) {
-            console.warn("Save file picker was cancelled or failed", error);
+            return;
+        }
+    
+        const simplifiedPlaylist = playlist.map(item => ({ path: item.path, type: item.type, name: item.name }));
+        const content = JSON.stringify(simplifiedPlaylist, null, 2);
+        const suggestedName = 'playlist.rpl';
+    
+        const result = await window.electron.savePlaylistFile({ content, suggestedName });
+    
+        if (result.success) {
+            console.log(`Playlist salva em: ${result.filePath}`);
+        } else if (result.error) {
+            console.error("Erro ao salvar playlist via Electron:", result.error);
+             setConfirmation({
+                title: "Erro ao Salvar",
+                message: `Não foi possível salvar a playlist: ${result.error}`,
+                isAlert: true,
+                onConfirm: () => setConfirmation(null)
+            });
         }
     };
     
@@ -2576,35 +3126,58 @@ export const App = () => {
         reader.onload = async (event) => {
             try {
                 const content = event.target?.result as string;
-                const loadedItems = JSON.parse(content);
+                const loadedItems: unknown = JSON.parse(content);
+                
                 if (!Array.isArray(loadedItems)) {
                     throw new Error("Playlist file is not a valid JSON array.");
                 }
+                
+                // Explicit cast to expected type after array check
+                const itemsArray = loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial' | 'note', name: string }[];
 
                 const pathCounter = new Map<string, number>();
                 
-                const newPlaylistItemsPromises = (loadedItems as { path: string, type: 'music' | 'vignette' | 'commercial', name: string }[]).map(async (item) => {
+                // FIX: Added explicit return type to fix TS error
+                const newPlaylistItemsPromises = itemsArray.map(async (item): Promise<PlaylistItem> => {
+                    // Handle Notes immediately
+                    if (item.type === 'note') {
+                        const count = (pathCounter.get('note') || 0) + 1;
+                        pathCounter.set('note', count);
+                         return {
+                            id: `pl_note_${count}_${Date.now()}`,
+                            name: item.name,
+                            duration: 0,
+                            formattedDuration: '00:00',
+                            path: '',
+                            type: 'note' as const,
+                            isOffline: false, // Notes are always online
+                        };
+                    }
+
                     const node = findNodeByPath(item.path, libraryTree);
                     const resolvedType = resolvePlaylistItemType(node);
                     
                     const count = (pathCounter.get(item.path) || 0) + 1;
                     pathCounter.set(item.path, count);
                     const deterministicId = `pl_item_${item.path}_${count}`;
+                    
+                    // Fetch Tags
+                    const tags = await db.getTagsForFile(item.path);
 
-                    if (node && node.file) {
-                         const duration = await getAudioDuration(node.file);
+                    if (node) {
+                         const duration = await getDurationFromPath(node.path);
                          const metadata = extractMetadataFromPath(node.path, node.name);
                          return {
                             id: deterministicId,
                             name: item.name || metadata.title,
                             duration,
                             formattedDuration: formatDuration(duration),
-                            file: node.file,
                             path: node.path,
                             type: resolvedType,
                             isOffline: node.isOffline,
                             artist: metadata.artist,
                             album: metadata.album,
+                            tags // Added
                          };
                     }
                     return {
@@ -2612,13 +3185,13 @@ export const App = () => {
                         name: item.name || item.path.split('/').pop() || 'Arquivo não encontrado',
                         duration: 0,
                         formattedDuration: '00:00',
-                        file: undefined,
                         path: item.path,
                         type: resolvedType,
                         isOffline: true,
+                        tags // Added
                     };
                 });
-                const newPlaylistItems = (await Promise.all(newPlaylistItemsPromises)).filter(Boolean) as PlaylistItem[];
+                const newPlaylistItems = (await Promise.all(newPlaylistItemsPromises)).filter((item): item is PlaylistItem => !!item);
 
                 setPlaylist(newPlaylistItems);
                 handleStop();
@@ -2638,17 +3211,8 @@ export const App = () => {
             setSchedulerEvents(prev => 
                 prev.map(e => e.id === eventToSave.id ? eventToSave : e)
             );
-            setSchedulerLastRan(prev => ({
-                ...prev,
-                [eventToSave.id]: Math.floor(Date.now() / 60000)
-            }));
         } else {
-            const newEvent = { ...eventToSave, id: `evt_${Date.now()}` };
-            setSchedulerEvents(prev => [...prev, newEvent]);
-            setSchedulerLastRan(prev => ({
-                ...prev,
-                [newEvent.id]: Math.floor(Date.now() / 60000)
-            }));
+            setSchedulerEvents(prev => [...prev, { ...eventToSave, id: `evt_${Date.now()}` }]);
         }
     };
     
@@ -2671,14 +3235,14 @@ export const App = () => {
         const audio = cartAudioRefs.current[padIndex];
         const context = audioContextRef.current;
         
-        if (!pad.file || !audio || !context) return;
+        if (!pad.path || !audio || !context) return;
         
-        const category = pad.path ? findCategoryForPath(pad.path) : null;
+        const category = findCategoryForPath(pad.path);
         db.addLogEntry({
             source: 'Cartwall',
             type: 'cartwall',
             name: pad.name,
-            path: pad.path || 'N/A',
+            path: pad.path,
             artist: null, 
             duration: pad.totalDuration,
             category: category || undefined,
@@ -2715,25 +3279,17 @@ export const App = () => {
         }
 
         const node = findNodeByPath(path, libraryTree);
-        if (node && node.file) {
-            const duration = await getAudioDuration(node.file);
+        if (node) {
+            const duration = await getDurationFromPath(node.path);
 
-            const oldPad = cartPads.find(p => p.num === padNum);
-
-            setCartObjectUrls(prevUrls => {
-                const updatedUrls = { ...prevUrls };
-                if (oldPad && prevUrls[oldPad.num]) {
-                    URL.revokeObjectURL(prevUrls[oldPad.num]);
-                }
-                updatedUrls[padNum] = URL.createObjectURL(node.file!);
-                return updatedUrls;
-            });
-    
-            setCartPads(prev => prev.map(p => 
-                p.num === padNum 
-                    ? { ...p, file: node.file, path: node.path, name: node.name, totalDuration: duration, isOffline: node.isOffline }
-                    : p
-            ));
+            const fileUrl = toFileURL(node.path);
+            if (fileUrl) {
+                setCartPads(prev => prev.map(p => 
+                    p.num === padNum 
+                        ? { ...p, path: node.path, name: node.name, totalDuration: duration, isOffline: node.isOffline }
+                        : p
+                ));
+            }
         }
     };
     
@@ -2760,7 +3316,7 @@ export const App = () => {
             const keyIndex = CARTWALL_KEYS.indexOf(e.key.toUpperCase());
             if (keyIndex > -1 && !e.repeat) {
                 const pad = cartPads[keyIndex];
-                if (pad && pad.file && !pad.isOffline) {
+                if (pad && pad.path && !pad.isOffline) {
                     handlePadClick(pad.num);
                 }
             }
@@ -2776,22 +3332,24 @@ export const App = () => {
             const outputs = devices.filter(d => d.kind === 'audiooutput');
             setInputDevices(inputs);
             setOutputDevices(outputs);
+            
             if (!selectedInput && inputs.length > 0) setSelectedInput(inputs[0].deviceId);
             if (!selectedOutput && outputs.length > 0) setSelectedOutput(outputs[0].deviceId);
+            if (!selectedCueOutput && outputs.length > 0) setSelectedCueOutput(outputs[0].deviceId);
         } catch (error) {
             console.error("Error enumerating media devices:", error);
         }
-    }, [selectedInput, selectedOutput]);
+    }, [selectedInput, selectedOutput, selectedCueOutput]);
 
     useEffect(() => {
         navigator.mediaDevices.addEventListener('devicechange', getMediaDevices);
-        getMediaDevices();
+        getMediaDevices(); 
         return () => {
             navigator.mediaDevices.removeEventListener('devicechange', getMediaDevices);
         }
     }, [getMediaDevices]);
     
-    const handleToggleMic = async () => {
+    const handleToggleMic = useCallback(async () => {
         ensureAudioContext();
         if (isMicActive) {
             micStreamRef.current?.getTracks().forEach(track => track.stop());
@@ -2799,16 +3357,91 @@ export const App = () => {
             setIsMicActive(false);
         } else {
             try {
-                const stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: selectedInput ? { exact: selectedInput } : undefined } });
+                let stream: MediaStream;
+
+                // Tenta abrir o dispositivo específico selecionado
+                if (selectedInput) {
+                    try {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: { 
+                                deviceId: { exact: selectedInput },
+                                echoCancellation: false,
+                                noiseSuppression: false,
+                                autoGainControl: false
+                            }
+                        });
+                    } catch (specificError) {
+                        console.warn("Falha ao abrir microfone específico. Tentando padrão...", specificError);
+                        // FALLBACK: Tenta o microfone padrão se o ID salvo falhar
+                        stream = await navigator.mediaDevices.getUserMedia({ 
+                            audio: {
+                                echoCancellation: false,
+                                noiseSuppression: false,
+                                autoGainControl: false
+                            } 
+                        });
+                    }
+                } else {
+                    // Se nenhum selecionado, abre o padrão
+                    stream = await navigator.mediaDevices.getUserMedia({ 
+                        audio: {
+                            echoCancellation: false,
+                            noiseSuppression: false,
+                            autoGainControl: false
+                        } 
+                    });
+                }
+
                 micStreamRef.current = stream;
                 setIsMicActive(true);
+                getMediaDevices(); // Atualiza a lista para garantir IDs frescos
             } catch (err) {
                  console.error("Error accessing microphone:", err);
-                 setConfirmation({ title: "Erro de Microfone", message: "Não foi possível acessar o microfone. Verifique as permissões do navegador.", isAlert: true, onConfirm: () => setConfirmation(null) });
+                 setConfirmation({ 
+                    title: "Erro de Microfone", 
+                    message: "Não foi possível acessar nenhum microfone. Verifique se o dispositivo está conectado e se as permissões do sistema estão ativas.", 
+                    isAlert: true, 
+                    onConfirm: () => setConfirmation(null) 
+                });
             }
         }
-    };
+    }, [isMicActive, selectedInput, ensureAudioContext, getMediaDevices]);
     
+    useEffect(() => {
+        const applySinkId = async () => {
+            if (selectedOutput && typeof (audioRefA.current as any)?.setSinkId === 'function') {
+                try {
+                    await (audioRefA.current as any).setSinkId(selectedOutput);
+                    await (audioRefB.current as any).setSinkId(selectedOutput);
+                    await (vozBrasilAudioRef.current as any).setSinkId(selectedOutput);
+                    cartAudioRefs.current.forEach(audioEl => {
+                        if (audioEl) (audioEl as any).setSinkId(selectedOutput);
+                    });
+                    console.log(`Saída de áudio definida como: ${selectedOutput}`);
+                } catch (error) {
+                    console.error('Falha ao definir a saída de áudio:', error);
+                }
+            }
+        };
+        applySinkId();
+    }, [selectedOutput]);
+    
+    useEffect(() => {
+        const setCueSinkId = async () => {
+            const cueAudio = cueAudioRef.current;
+            if (cueAudio && selectedCueOutput && typeof (cueAudio as any).setSinkId === 'function') {
+                try {
+                    await (cueAudio as any).setSinkId(selectedCueOutput);
+                    console.log(`Saída de pré-escuta (CUE) definida como: ${selectedCueOutput}`);
+                } catch (error) {
+                    console.error('Falha ao definir a saída de áudio de pré-escuta (CUE):', error);
+                }
+            }
+        };
+        setCueSinkId();
+    }, [selectedCueOutput]);
+
+
     const handleToggleBroadcast = useCallback(async (activate: boolean) => {
         console.log(`[App] handleToggleBroadcast chamado: ${activate}`);
         
@@ -2926,10 +3559,12 @@ export const App = () => {
             }
         };
 
-        window.electron.onStreamingStatus(handleStatusUpdate);
+        const removeListener = window.electron.onStreamingStatus(handleStatusUpdate);
     
         return () => {
-            if (window.electron) {
+            if (removeListener) {
+                removeListener();
+            } else if (window.electron) {
                 window.electron.removeAllListeners('streaming-status');
             }
         };
@@ -3100,15 +3735,13 @@ export const App = () => {
                 const startMins = parseInt(program.startTime.split(':')[0], 10) * 60 + parseInt(program.startTime.split(':')[1], 10);
                 const endMins = parseInt(program.endTime.split(':')[0], 10) * 60 + parseInt(program.endTime.split(':')[1], 10);
 
-                if (startMins <= endMins) { // Same day program
+                if (startMins <= endMins) { 
                     return program.days.includes(currentDay) && nowMins >= startMins && nowMins <= endMins;
-                } else { // Overnight program
+                } else { 
                     const yesterday = (currentDay - 1 + 7) % 7;
-                    // Check if it's the evening part (started today)
                     if (program.days.includes(currentDay) && nowMins >= startMins) {
                         return true;
                     }
-                    // Check if it's the morning part (started yesterday)
                     if (program.days.includes(yesterday) && nowMins < endMins) {
                         return true;
                     }
@@ -3134,8 +3767,7 @@ export const App = () => {
         }
     };
     
-    const updateProgress = (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        // The lock check is the most important part of this fix.
+    const handleTimeUpdate = (e: React.SyntheticEvent<HTMLAudioElement>) => {
         if (isChangingTrackRef.current) return;
         const audio = e.currentTarget;
         const activeAudio = activePlayerRef.current === 'a' ? audioRefA.current : audioRefB.current;
@@ -3151,69 +3783,83 @@ export const App = () => {
         }
     };
 
-    // --- CORREÇÃO DEFINITIVA: LÓGICA DE ATUALIZAÇÃO DE ESTADO SEGURA ---
     const handleShufflePlaylist = (mode: 'standard' | 'alternating' | 'preserve-vignettes') => {
+        // REMOVIDO: handleStop(); -> Para não interromper a reprodução atual
+
         setPlaylist(currentPlaylist => {
-            const startIndex = isPlaying && currentTrackIndex > -1 ? currentTrackIndex + 1 : 0;
-            if (currentPlaylist.length - startIndex < 2) return currentPlaylist;
-    
-            const untouchedPart = currentPlaylist.slice(0, startIndex);
-            const toShufflePart = currentPlaylist.slice(startIndex);
-            let shuffledPart: PlaylistItem[];
-    
-            if (mode === 'standard') {
-                shuffledPart = [...toShufflePart].sort(() => Math.random() - 0.5);
-            } else if (mode === 'preserve-vignettes') {
-                const musicToShuffle = toShufflePart.filter(item => item.type === 'music' && !item.isSnippet);
-                const nonMusicItems = toShufflePart.map((item, index) => 
-                    (item.type !== 'music' || item.isSnippet) ? { index, item } : null
-                ).filter(Boolean) as { index: number; item: PlaylistItem }[];
-    
+            // Se nada estiver tocando ou o índice for inválido, embaralha tudo (comportamento padrão antigo)
+            if (currentTrackIndex === -1 || currentTrackIndex >= currentPlaylist.length) {
+                const shuffledList = [...currentPlaylist];
+                // Aplica a lógica de embaralhamento na lista inteira
+                if (mode === 'standard') {
+                    return shuffledList.sort(() => Math.random() - 0.5);
+                }
+                // ... outras lógicas de embaralhamento total ...
+                // Para simplificar e manter compatibilidade, se não estiver tocando, usa a lógica padrão
+                return shuffledList.sort(() => Math.random() - 0.5);
+            }
+
+            // Divide a playlist:
+            // 1. Histórico + Música Atual (não mexe)
+            const historyAndCurrent = currentPlaylist.slice(0, currentTrackIndex + 1);
+            
+            // 2. Futuro (o que será embaralhado)
+            const toShuffle = currentPlaylist.slice(currentTrackIndex + 1);
+
+            if (toShuffle.length === 0) return currentPlaylist;
+
+            let shuffledFuture = [...toShuffle];
+
+            if (mode === 'preserve-vignettes') {
+                const musicToShuffle = shuffledFuture.filter(item => item.type === 'music' && !item.isSnippet);
+                const fixedItems = shuffledFuture
+                    .map((item, index) => ({ item, index }))
+                    .filter(({ item }) => item.type !== 'music' || item.isSnippet);
+
                 musicToShuffle.sort(() => Math.random() - 0.5);
-    
-                shuffledPart = [];
+
+                const newFuture: PlaylistItem[] = [];
                 let musicIdx = 0;
-                for (let i = 0; i < toShufflePart.length; i++) {
-                    const nonMusicItem = nonMusicItems.find(nm => nm.index === i);
-                    if (nonMusicItem) {
-                        shuffledPart.push(nonMusicItem.item);
-                    } else if (musicIdx < musicToShuffle.length) {
-                        shuffledPart.push(musicToShuffle[musicIdx++]);
+                for (let i = 0; i < shuffledFuture.length; i++) {
+                    const fixedItem = fixedItems.find(fi => fi.index === i);
+                    if (fixedItem) {
+                        newFuture.push(fixedItem.item);
+                    } else {
+                        if (musicIdx < musicToShuffle.length) {
+                            newFuture.push(musicToShuffle[musicIdx++]);
+                        }
                     }
                 }
-            } else { // alternating
+                shuffledFuture = newFuture;
+
+            } else if (mode === 'standard') {
+                shuffledFuture.sort(() => Math.random() - 0.5);
+            } else if (mode === 'alternating') {
                 const groups = new Map<string, PlaylistItem[]>();
-                toShufflePart.forEach(track => {
+                shuffledFuture.forEach(track => {
                     const key = track.sourceFolderPath || 'unknown';
                     if (!groups.has(key)) groups.set(key, []);
                     groups.get(key)!.push(track);
                 });
                 
                 groups.forEach(group => group.sort(() => Math.random() - 0.5));
-    
-                shuffledPart = [];
+
+                const interleaved: PlaylistItem[] = [];
                 const groupArrays = Array.from(groups.values());
                 let maxLength = Math.max(...groupArrays.map(arr => arr.length));
                 for (let i = 0; i < maxLength; i++) {
                     for (const group of groupArrays) {
-                        if (i < group.length) shuffledPart.push(group[i]);
+                        if (i < group.length) interleaved.push(group[i]);
                     }
                 }
+                shuffledFuture = interleaved;
             }
-    
-            const newPlaylist = [...untouchedPart, ...shuffledPart];
-    
-            if (!isPlaying) {
-                setCurrentTrackIndex(startIndex > 0 ? currentTrackIndex : 0);
-                setAutoPlay(false);
-                setPlayedTracks(new Set(untouchedPart.map(item => item.id)));
-            }
-            
-            return newPlaylist;
+
+            // Retorna a nova lista concatenada: Histórico imutável + Futuro embaralhado
+            return [...historyAndCurrent, ...shuffledFuture];
         });
     };
 
-    // FIX: Add calculation for playlistFinishTime and trackFinishTime
     const playlistFinishTime = useMemo(() => {
         if (!isFinite(duration)) return null;
         let totalRemainingSeconds = duration - currentTime;
@@ -3233,16 +3879,43 @@ export const App = () => {
         return new Date(Date.now() + remainingSeconds * 1000);
     }, [isPlaying, currentTime, duration]);
 
+    const handleLicenseValid = (data: LicenseData) => {
+        setLicense(data);
+        // Opcional: Recarregar a página ou apenas remover o modal
+        // Como o estado 'license' mudou, o componente vai re-renderizar e remover o modal
+    };
+
+    // --- AUTO UPDATE HANDLERS ---
+    const handleDownloadUpdate = () => {
+        if (window.electron?.downloadUpdate) {
+            window.electron.downloadUpdate();
+            setUpdateMessage({ type: 'progress' }); // Switch to progress view immediately
+        }
+    };
+
+    const handleInstallUpdate = () => {
+        if (window.electron?.quitAndInstall) {
+            window.electron.quitAndInstall();
+        }
+    };
+
     return (
         <div ref={appContainerRef} className={`app-container ${isTickerEnabled ? 'ticker-active' : ''}`}>
-            <audio ref={audioRefA} onTimeUpdate={updateProgress} onLoadedMetadata={handleMetadata} onError={handlePlayerError}></audio>
-            <audio ref={audioRefB} onTimeUpdate={updateProgress} onLoadedMetadata={handleMetadata} onError={handlePlayerError}></audio>
+            {/* BLOQUEIO DE LICENÇA */}
+            {isLicenseChecked && !license && (
+                <LicenseModal onLicenseValid={handleLicenseValid} />
+            )}
+        
+            <audio ref={audioRefA} onTimeUpdate={handleTimeUpdate} onLoadedMetadata={handleMetadata} onDurationChange={handleMetadata} onError={handlePlayerError} crossOrigin="anonymous"></audio>
+            <audio ref={audioRefB} onTimeUpdate={handleTimeUpdate} onLoadedMetadata={handleMetadata} onDurationChange={handleMetadata} onError={handlePlayerError} crossOrigin="anonymous"></audio>
+            <audio ref={cueAudioRef} onEnded={() => setCuedTrackPath(null)} crossOrigin="anonymous"></audio>
             <audio ref={vozBrasilAudioRef} crossOrigin="anonymous"></audio>
             {cartPads.map((pad, index) => (
                 <audio 
                     key={pad.num} 
                     ref={el => { if (el) cartAudioRefs.current[index] = el; }}
-                    src={cartObjectUrls[pad.num] || ''}
+                    src={toFileURL(pad.path || '') || ''}
+                    crossOrigin="anonymous"
                 ></audio>
             ))}
 
@@ -3275,6 +3948,12 @@ export const App = () => {
                 onOpenCommercialContracts={() => setIsCommercialContractModalOpen(true)}
                 onOpenLibraryManager={() => setIsLibraryManagerOpen(true)}
                 onOpenRecordingModal={() => setIsRecordingModalOpen(true)}
+                onOpenTagsManager={() => setIsTagsManagerOpen(true)}
+                onOpenAddNote={() => setIsAddNoteModalOpen(true)} 
+                onOpenAbout={() => {
+                    console.log("App: onOpenAbout chamado, definindo isAboutModalOpen = true");
+                    setIsAboutModalOpen(true);
+                }}
                 upcomingEventInfo={upcomingEventInfo}
                 currentProgramName={currentProgramName}
                 isBroadcasting={isBroadcasting}
@@ -3293,11 +3972,15 @@ export const App = () => {
                 <Library 
                     libraryTree={libraryTree}
                     onOpenCategorySelector={() => setIsCategorySelectionOpen(true)}
-                    isLibraryConnected={categorizedHandles.size > 0}
+                    isLibraryConnected={categorizedPaths.size > 0}
                     onContextMenu={handleContextMenu}
-                    onRequestPermission={handleRequestPermission}
                     libraryLoadError={libraryLoadError}
                     onClearLibraryHandles={handleClearLibraryHandles}
+                    fileTagsMap={fileTagsMap}
+                    onRequestPermission={(node) => {
+                         const category = findCategoryForPath(node.path);
+                         if (category) promptForPath(category);
+                    }}
                 />
                 
                 <div className="center-panel">
@@ -3307,6 +3990,14 @@ export const App = () => {
                         isPlaying={isPlaying}
                         trackFinishTime={trackFinishTime}
                     />
+                    <div className="panel master-vu-panel">
+                        <h3>SAÍDA MASTER (PGM)</h3>
+                        <VUMeter 
+                            leftAnalyser={leftAnalyserNodeRef.current} 
+                            rightAnalyser={rightAnalyserNodeRef.current} 
+                            isActive={isBroadcasting || isPlaying || isAnyCartPadPlaying} 
+                        />
+                    </div>
                     <Playlist 
                         playlist={playlist}
                         currentTrack={currentTrack}
@@ -3340,6 +4031,7 @@ export const App = () => {
                          onDuckingChange={setDuckingEnabled}
                          compressorEnabled={compressorEnabled}
                          onCompressorChange={setCompressorEnabled}
+                         analyserNode={micAnalyserNodeRef.current}
                     />
                     <Player
                         currentTrack={currentTrack}
@@ -3412,6 +4104,8 @@ export const App = () => {
                 onDuckingVolumeChange={setDuckingVolume}
                 openWeatherApiKey={openWeatherApiKey}
                 onOpenWeatherApiKeyUpdate={setOpenWeatherApiKey}
+                manualLocation={manualLocation}
+                onManualLocationUpdate={setManualLocation}
                 geminiApiKey={geminiApiKey}
                 onGeminiApiKeyUpdate={setGeminiApiKey}
                 exchangeRateApiKey={exchangeRateApiKey}
@@ -3419,6 +4113,14 @@ export const App = () => {
                 rssFeedUrl={rssFeedUrl}
                 onRssFeedUrlUpdate={setRssFeedUrl}
                 setConfirmation={setConfirmation}
+                inputDevices={inputDevices}
+                outputDevices={outputDevices}
+                selectedInput={selectedInput}
+                onInputSelect={setSelectedInput}
+                selectedOutput={selectedOutput}
+                onOutputSelect={setSelectedOutput}
+                selectedCueOutput={selectedCueOutput}
+                onCueOutputSelect={setSelectedCueOutput}
             />
 
             <FadeOptionsModal
@@ -3482,8 +4184,8 @@ export const App = () => {
             <LibraryManagerModal
                 isOpen={isLibraryManagerOpen}
                 onClose={() => setIsLibraryManagerOpen(false)}
-                categorizedHandles={categorizedHandles}
-                onAddFolder={(cat) => promptForFolder(cat)}
+                categorizedPaths={categorizedPaths}
+                onAddFolder={(cat) => promptForPath(cat)}
                 onRemoveFolder={handleRemoveCategorizedFolder}
             />
 
@@ -3545,14 +4247,67 @@ export const App = () => {
                 libraryTree={libraryTree}
             />
 
-            {isRecordingModalOpen && (
-                 <RecordingModal
-                    isOpen={isRecordingModalOpen}
-                    onClose={() => setIsRecordingModalOpen(false)}
-                    audioStream={recordingDestinationNodeRef.current?.stream || null}
+            <RecordingModal
+                isOpen={isRecordingModalOpen}
+                onClose={() => setIsRecordingModalOpen(false)}
+                audioStream={recordingDestinationNodeRef.current?.stream || null}
+            />
+
+            {/* MODAL: Gerenciador de Tags Musicais */}
+            <TagsManagerModal 
+                isOpen={isTagsManagerOpen}
+                onClose={() => setIsTagsManagerOpen(false)}
+            />
+
+            {/* NOVO: Modal de Adicionar Nota / Pause */}
+            <AddNoteModal
+                isOpen={isAddNoteModalOpen}
+                onClose={() => setIsAddNoteModalOpen(false)}
+                onConfirm={handleInsertNote}
+            />
+
+            {/* MODAL: Editor de Tags de Arquivo (Individual) */}
+            {isFileTagEditorOpen && tagEditorTarget && (
+                <FileTagEditorModal
+                    isOpen={isFileTagEditorOpen}
+                    onClose={() => setIsFileTagEditorOpen(false)}
+                    filePath={tagEditorTarget.path}
+                    fileName={tagEditorTarget.name}
+                    onTagsUpdated={handleTagsUpdated}
                 />
             )}
 
+            {/* MODAL: Editor de Tags em Massa (Pasta) */}
+            {isBulkTagEditorOpen && bulkTagTargets.length > 0 && (
+                <BulkTagEditorModal
+                    isOpen={isBulkTagEditorOpen}
+                    onClose={() => {
+                        setIsBulkTagEditorOpen(false);
+                        setBulkTagTargets([]);
+                    }}
+                    targetFilesCount={bulkTagTargets.length}
+                    targetPaths={bulkTagTargets}
+                    onTagsUpdated={() => handleTagsUpdated()} // Chama sem argumento para reload total
+                />
+            )}
+
+            {/* NOVO MODAL: Sobre (About) */}
+            <AboutModal
+                isOpen={isAboutModalOpen}
+                onClose={() => setIsAboutModalOpen(false)}
+            />
+
+            {/* NOVO MODAL: Auto Update */}
+            {updateMessage && (
+                <UpdateModal
+                    isOpen={isUpdateModalOpen}
+                    message={updateMessage}
+                    progress={updateProgress}
+                    onClose={() => setIsUpdateModalOpen(false)}
+                    onDownload={handleDownloadUpdate}
+                    onInstall={handleInstallUpdate}
+                />
+            )}
 
             {isLoading && !confirmation && (
                 <div className="loading-overlay">
@@ -3563,3 +4318,5 @@ export const App = () => {
         </div>
     );
 };
+
+export default App;

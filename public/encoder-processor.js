@@ -1,4 +1,4 @@
-// public/encoder-processor.js - Versão Final com LameJS injetado e eval() robusto
+// public/encoder-processor.js - Versão Final Otimizada (Buffer de Saída)
 
 // A variável 'lamejs' será definida globalmente neste escopo pelo eval() no construtor.
 let lamejs;
@@ -19,8 +19,7 @@ class EncoderProcessor extends AudioWorkletProcessor {
         }
 
         try {
-            // CORREÇÃO: Executa o código da biblioteca e retorna a variável `lamejs` criada.
-            // Isso é mais robusto do que tentar manipular a string do código.
+            // Executa o código da biblioteca e retorna a variável `lamejs` criada.
             lamejs = eval(lamejsCode + '; lamejs');
         } catch (e) {
             this.port.postMessage({
@@ -45,13 +44,21 @@ class EncoderProcessor extends AudioWorkletProcessor {
         // O encoder espera 1 canal (mono) e a taxa de amostragem do AudioContext.
         this.lameEncoder = new lamejs.Mp3Encoder(1, sampleRate, bitrate);
         
-        // Buffer para acumular amostras de áudio. O Lame processa em blocos de 1152 amostras.
+        // Buffer para acumular amostras de áudio PCM (entrada).
         this.pcmBuffer = new Float32Array(0);
-        this.bufferSize = 1152;
+        this.bufferSize = 1152; // Tamanho do bloco esperado pelo LameJS
+
+        // --- OTIMIZAÇÃO DE ESTABILIDADE ---
+        // Buffer para acumular dados MP3 (saída) antes de enviar para o processo principal.
+        // Isso reduz o overhead do IPC (comunicação entre processos) drasticamente.
+        // 4096 bytes é um bom equilíbrio entre latência e eficiência.
+        this.mp3TransmissionChunkSize = 4096; 
+        this.mp3OutputBuffer = []; 
+        this.currentMp3Length = 0;
 
         this.port.postMessage({
             type: 'log',
-            message: `Encoder LameJS real inicializado - sampleRate: ${sampleRate}, bitrate: ${bitrate}`
+            message: `Encoder LameJS otimizado inicializado - sampleRate: ${sampleRate}, bitrate: ${bitrate}`
         });
     }
 
@@ -76,10 +83,9 @@ class EncoderProcessor extends AudioWorkletProcessor {
         
         // Assegura que há dados de áudio para processar.
         if (input && input.length > 0) {
-            // O áudio já foi mixado para mono (canal único) no AudioContext antes de chegar aqui.
             const pcmData = input[0];
 
-            // Concatena o novo bloco de áudio ao nosso buffer interno.
+            // Concatena o novo bloco de áudio ao nosso buffer interno PCM.
             const newBuffer = new Float32Array(this.pcmBuffer.length + pcmData.length);
             newBuffer.set(this.pcmBuffer);
             newBuffer.set(pcmData, this.pcmBuffer.length);
@@ -88,29 +94,46 @@ class EncoderProcessor extends AudioWorkletProcessor {
             // Processa o buffer em blocos do tamanho que o LameJS espera.
             while (this.pcmBuffer.length >= this.bufferSize) {
                 const chunk = this.pcmBuffer.subarray(0, this.bufferSize);
-                
-                // Converte para o formato que o Lame espera (PCM Int16).
                 const pcmInt16 = this.float32ToInt16(chunk);
-
-                // ** A CORREÇÃO ESTÁ AQUI **
-                // O método correto da biblioteca é `encodeBuffer`, não `encode`.
                 const mp3Block = this.lameEncoder.encodeBuffer(pcmInt16);
 
-                // Se a codificação gerou dados MP3, envia para o processo principal.
                 if (mp3Block.length > 0) {
-                    this.port.postMessage({
-                        type: 'data',
-                        data: mp3Block
-                    }, [mp3Block.buffer]); // Transfere a propriedade do buffer para performance.
+                    // OTIMIZAÇÃO: Em vez de enviar imediatamente, acumula no buffer de saída
+                    this.mp3OutputBuffer.push(mp3Block);
+                    this.currentMp3Length += mp3Block.length;
                 }
                 
-                // Remove o bloco processado do nosso buffer interno.
                 this.pcmBuffer = this.pcmBuffer.subarray(this.bufferSize);
+            }
+
+            // Verifica se acumulamos dados suficientes para enviar um pacote eficiente
+            if (this.currentMp3Length >= this.mp3TransmissionChunkSize) {
+                this.flushOutputBuffer();
             }
         }
 
-        // Retorna true para manter o processador ativo.
         return true;
+    }
+
+    // Função auxiliar para concatenar e enviar os dados MP3 acumulados
+    flushOutputBuffer() {
+        if (this.currentMp3Length === 0) return;
+
+        const totalBuffer = new Uint8Array(this.currentMp3Length);
+        let offset = 0;
+        for (const block of this.mp3OutputBuffer) {
+            totalBuffer.set(block, offset);
+            offset += block.length;
+        }
+
+        this.port.postMessage({
+            type: 'data',
+            data: totalBuffer
+        }, [totalBuffer.buffer]);
+
+        // Limpa o buffer
+        this.mp3OutputBuffer = [];
+        this.currentMp3Length = 0;
     }
 }
 

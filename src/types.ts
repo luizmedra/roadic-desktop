@@ -1,3 +1,4 @@
+
 // src/types.ts
 
 // --- BASE TYPES ---
@@ -7,8 +8,6 @@ export interface FileNode {
     path: string;
     children?: FileNode[];
     isOffline?: boolean;
-    // FIX: Add optional file property to FileNode to support hydrated nodes with File objects.
-    file?: File;
 }
 
 // --- NOVA ESTRUTURA PARA A BIBLIOTECA DE MÚSICAS ---
@@ -28,7 +27,7 @@ export interface AudioMetadata {
 export interface PlaybackLogEntry {
     id: string; // timestamp + random string
     timestamp: number; // Date.now()
-    type: 'music' | 'vignette' | 'commercial' | 'cartwall' | 'stream' | 'other';
+    type: 'music' | 'vignette' | 'commercial' | 'cartwall' | 'stream' | 'note' | 'other';
     source: 'Playlist' | 'Cartwall';
     name: string;
     artist: string | null;
@@ -47,8 +46,16 @@ export interface AILogEntry {
     generatedText: string;
 }
 
+// --- NOVO: DADOS DA LICENÇA ---
+export interface LicenseData {
+    key: string;
+    email: string;
+    plan: 'full' | 'premium';
+    hwid: string;
+    lastValidated: number;
+}
 
-// ... (o resto do seu arquivo types.ts continua exatamente igual abaixo)
+
 // --- APP UI TYPES ---
 export type LayoutMode = 'default' | 'playlist-focus' | 'live-focus' | 'minimal-playlist' | 'minimal-library';
 
@@ -58,9 +65,8 @@ export interface PlaylistItem {
     name: string;
     duration: number;
     formattedDuration: string;
-    file?: File; // MANTIDO para compatibilidade com drag-and-drop e object URLs, mas não será mais armazenado no DB.
     path: string;
-    type: 'music' | 'vignette' | 'event_placeholder' | 'commercial' | 'bloco_comercial_placeholder';
+    type: 'music' | 'vignette' | 'event_placeholder' | 'commercial' | 'bloco_comercial_placeholder' | 'note';
     isResolving?: boolean;
     event?: SchedulerEvent;
     runTime?: Date;
@@ -77,10 +83,14 @@ export interface PlaylistItem {
     // For Live Streams
     isStream?: boolean;
     sourceFolderPath?: string;
-    // For AI generated voice tracks (REMOVED)
-    script?: string;
     // For Commercial Contracts
     contractId?: string;
+    // --- AUTO CUE POINTS ---
+    cueIn?: number;  // Seconds where audio actually starts
+    cueOut?: number; // Seconds where next track should start (Mix Point)
+    cueStatus?: 'pending' | 'done' | 'error'; // Analysis status
+    // --- TAGS ---
+    tags?: MusicTag[]; // Array de tags visuais
 }
 
 // --- CARTWALL TYPES ---
@@ -88,7 +98,6 @@ export interface CartPadType {
     num: number;
     key: string;
     name: string;
-    file: File | null;
     path: string | null;
     isPlaying: boolean;
     totalDuration: number;
@@ -98,7 +107,7 @@ export interface CartPadType {
 }
 
 // --- SCHEDULER TYPES ---
-export type EventAction = 'hora_certa' | 'musica_aleatoria' | 'tocar_audio_selecionado' | 'temperatura' | 'carregar_playlist' | 'voz_brasil' | 'bloco_comercial' | 'tocar_teaser_salvo' | 'bloco_comercial_inteligente';
+export type EventAction = 'hora_certa' | 'musica_aleatoria' | 'tocar_audio_selecionado' | 'temperatura' | 'carregar_playlist' | 'voz_brasil' | 'bloco_comercial' | 'tocar_teaser_salvo' | 'bloco_comercial_inteligente' | 'tocar_stream_agendado';
 export type EventBehavior = 'interrupt' | 'wait';
 
 export interface BaseSchedulerEvent {
@@ -109,6 +118,8 @@ export interface BaseSchedulerEvent {
     action: EventAction;
     behavior: EventBehavior;
     enabled: boolean;
+    runDate?: string; // YYYY-MM-DD for one-time events
+    endDate?: string; // YYYY-MM-DD for recurring events to stop
     repeatInterval?: number; // In minutes
     repeatUntil?: string; // HH:MM
     strictTime?: boolean; // Should the event only run within the time window?
@@ -149,11 +160,18 @@ export interface BlocoComercialInteligenteEvent extends BaseSchedulerEvent {
     spotCount: number; // Quantos spots inserir
 }
 
+export interface TocarStreamAgendadoEvent extends BaseSchedulerEvent {
+    action: 'tocar_stream_agendado';
+    streamName: string;
+    streamUrl: string;
+    duration?: number; // Duração em minutos (opcional)
+}
+
 export interface OtherEvents extends BaseSchedulerEvent {
     action: 'hora_certa' | 'temperatura' | 'voz_brasil';
 }
 
-export type SchedulerEvent = MusicaAleatoriaEvent | TocarAudioSelecionadoEvent | CarregarPlaylistEvent | BlocoComercialEvent | TocarTeaserSalvoEvent | BlocoComercialInteligenteEvent | OtherEvents;
+export type SchedulerEvent = MusicaAleatoriaEvent | TocarAudioSelecionadoEvent | CarregarPlaylistEvent | BlocoComercialEvent | TocarTeaserSalvoEvent | BlocoComercialInteligenteEvent | TocarStreamAgendadoEvent | OtherEvents;
 
 // --- NOVO: TIPOS PARA PROGRAMAÇÃO DA RÁDIO ---
 export interface RadioProgram {
@@ -221,7 +239,6 @@ export interface FadeSettings {
     fadeOut: number; // seconds
     minDuration: number; // seconds
     
-    // TRANSIÇÕES INTELIGENTES
     smartTransitions?: boolean;
     analysisDuration?: number;
     pauseDuration?: number;
@@ -322,3 +339,43 @@ export interface CoPilotModalConfig {
 
 // --- REPORTING ---
 export type ReportType = 'topArtists' | 'topTracks' | 'fullLog' | 'topCommercials' | 'proofOfPerformance' | 'genreArtistRotation' | 'ecad';
+
+// ==========================================
+// ROADIC PRO: CLOCK & TAG TYPES
+// ==========================================
+
+export interface MusicTag {
+    id: string;
+    name: string;
+    color: string; // Hex color code for UI identification
+}
+
+export type ClockItemType = 'tag' | 'fixed' | 'note' | 'voice_track';
+
+export interface ClockTemplateItem {
+    id: string;
+    startMinute: number; // 0-59
+    duration: number; // minutes
+    type: ClockItemType;
+    
+    // If type is 'tag', value is the Tag ID
+    // If type is 'fixed', value is the file path
+    // If type is 'note', value is the text label (e.g., "Top of Hour")
+    value: string;
+    
+    // Auxiliar para UI (não persistido necessariamente, mas útil)
+    tagName?: string;
+    tagColor?: string;
+}
+
+export interface ClockTemplate {
+    id: string;
+    name: string;
+    items: ClockTemplateItem[];
+}
+
+// Used to store relation between a file path and its tags
+export interface FileTagRelation {
+    path: string; // Normalized file path
+    tagIds: string[]; // Array of MusicTag IDs
+}

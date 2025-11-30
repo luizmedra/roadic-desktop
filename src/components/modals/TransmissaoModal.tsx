@@ -1,3 +1,4 @@
+
 import React, { useState, useEffect, useCallback } from 'react';
 import { Encoder } from '../../types';
 import { Icon } from '../Icon';
@@ -156,7 +157,11 @@ export const TransmissaoModal = ({
                                     >
                                         <div className="encoder-status">
                                             {isBroadcasting && enc.enabled ? (
-                                                <VUMeter analyserNode={analyserNode} isBroadcasting={isBroadcasting} />
+                                                <VUMeter 
+                                                    leftAnalyser={analyserNode} 
+                                                    rightAnalyser={analyserNode} 
+                                                    isActive={isBroadcasting} 
+                                                />
                                             ) : (
                                                  <>
                                                     <Icon name={enc.status === 'error' ? 'error' : (enc.status === 'active' ? 'check_circle' : (enc.status === 'connecting' ? 'sync' : 'remove_circle'))} className={enc.status === 'connecting' ? 'spin' : ''} style={{color: enc.status === 'error' ? 'var(--accent-red)' : (enc.status === 'active' ? 'var(--accent-green)' : 'var(--text-tertiary)')}}/>

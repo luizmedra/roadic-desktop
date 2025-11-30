@@ -1,15 +1,19 @@
+
 import React, { useState, useMemo } from 'react';
-import { FileNode, LibraryTree, MusicSubcategories } from '../types';
+import { FileNode, LibraryTree, MusicSubcategories, MusicTag } from '../types';
 import { Icon } from './Icon';
+import { normPath } from '../utils';
 
 // FIX: Changed the component definition to React.FC to correctly handle the 'key' prop in lists.
 interface FileSystemNodeProps {
     node: FileNode;
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void;
     category: string;
+    fileTagsMap?: Map<string, MusicTag[]>;
+    onRequestPermission: (node: FileNode) => void;
 }
 
-const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, category }) => {
+const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, category, fileTagsMap, onRequestPermission }) => {
     const [isOpen, setIsOpen] = useState(false);
     const itemClass = `library-item ${node.isOffline ? 'offline-item' : ''}`;
 
@@ -24,10 +28,29 @@ const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, ca
     };
 
     if (node.type === 'file') {
+        const tags = fileTagsMap?.get(normPath(node.path));
+        
         return (
             <li className={`${itemClass} file-item`} draggable={!node.isOffline} onDragStart={handleDragStart} onContextMenu={(e) => onContextMenu(e, node)}>
                 <Icon name={node.isOffline ? 'cloud_off' : 'audio_file'} />
-                <span>{node.name}</span>
+                <span style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{node.name}</span>
+                {tags && tags.length > 0 && (
+                    <div style={{ display: 'flex', gap: '3px', marginLeft: '4px', flexShrink: 0 }}>
+                        {tags.map(tag => (
+                            <span 
+                                key={tag.id} 
+                                style={{ 
+                                    width: '8px', 
+                                    height: '8px', 
+                                    borderRadius: '50%', 
+                                    backgroundColor: tag.color,
+                                    display: 'inline-block'
+                                }} 
+                                title={tag.name}
+                            ></span>
+                        ))}
+                    </div>
+                )}
             </li>
         );
     }
@@ -47,8 +70,9 @@ const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, ca
                     draggable={!node.isOffline}
                     onDragStart={handleDragStart}
                     onContextMenu={(e) => onContextMenu(e, node)}
-                    style={node.isOffline ? { cursor: 'not-allowed' } : {}}
-                    title={node.isOffline ? `Pasta indisponível: ${node.path}` : node.name}
+                    onClick={node.isOffline ? (e) => { e.preventDefault(); onRequestPermission(node); } : undefined}
+                    style={node.isOffline ? { cursor: 'pointer' } : {}}
+                    title={node.isOffline ? "Pasta indisponível. Clique para reconectar." : node.name}
                 >
                     {summaryContent}
                 </summary>
@@ -56,7 +80,7 @@ const FileSystemNode: React.FC<FileSystemNodeProps> = ({ node, onContextMenu, ca
                 {!node.isOffline && (
                     <ul>
                         {node.children && node.children.length > 0
-                            ? node.children.map((childNode: FileNode) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} />)
+                            ? node.children.map((childNode: FileNode) => <FileSystemNode key={childNode.path} node={childNode} onContextMenu={onContextMenu} category={category} fileTagsMap={fileTagsMap} onRequestPermission={onRequestPermission} />)
                             : <li className="empty-folder">Pasta vazia</li>
                         }
                     </ul>
@@ -91,6 +115,8 @@ export const Library = ({
     onContextMenu,
     libraryLoadError,
     onClearLibraryHandles,
+    fileTagsMap,
+    onRequestPermission,
 }: { 
     libraryTree: LibraryTree, 
     onOpenCategorySelector: () => void,
@@ -98,6 +124,8 @@ export const Library = ({
     onContextMenu: (e: React.MouseEvent, node: FileNode) => void,
     libraryLoadError: Error | null;
     onClearLibraryHandles: () => void;
+    fileTagsMap?: Map<string, MusicTag[]>;
+    onRequestPermission: (node: FileNode) => void;
 }) => {
     const [searchTerm, setSearchTerm] = useState('');
 
@@ -197,7 +225,7 @@ export const Library = ({
                                     </summary>
                                     <ul>
                                         {Array.isArray(content)
-                                            ? content.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} />)
+                                            ? content.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} fileTagsMap={fileTagsMap} onRequestPermission={onRequestPermission} />)
                                             : Object.entries(content)
                                                 .sort(([catA], [catB]) => catA.localeCompare(catB))
                                                 .map(([subcategory, nodes]) => (
@@ -205,7 +233,7 @@ export const Library = ({
                                                     <details open>
                                                         <summary><Icon name="folder_special" /> {subcategory}</summary>
                                                         <ul>
-                                                            {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} />)}
+                                                            {nodes.map((node) => <FileSystemNode key={node.path} node={node} onContextMenu={onContextMenu} category={category} fileTagsMap={fileTagsMap} onRequestPermission={onRequestPermission} />)}
                                                         </ul>
                                                     </details>
                                                 </li>

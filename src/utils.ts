@@ -1,3 +1,4 @@
+
 // src/utils.ts
 import { FileNode, LibraryTree, AudioMetadata, PlaylistItem, RepetitionRules, MusicSubcategories } from './types';
 
@@ -22,12 +23,11 @@ export const CARTWALL_COLORS = [
   '#31546f', '#6f3144', '#316f5e', '#6f5031'
 ];
 
-// FIX: Changed to an array of URLs to provide fallbacks for the Voz do Brasil stream.
+// FIX: Updated URLs for Voz do Brasil with reliable sources compatible with Native Proxy
 export const VOZ_DO_BRASIL_STREAM_URLS = [
-    // Tenta o stream direto HTTP primeiro, que é mais estável e menos propenso a falhas de CORS/redirect em ambiente local.
-    'http://st2.ebc.com.br:8000/radionacionalbr.mp3',
-    // Fallback para o link oficial com redirector HTTPS, caso o primeiro falhe.
-    'https://agenciabrasil.ebc.com.br/radioagencia-nacional/transmissoes/aovivo/voz_brasil.mp3',
+    'https://radionacionalfm-stream.ebc.com.br/ebc/radionacionalfm/playlist.m3u8',
+    'https://radionacionalbrasilia-stream.ebc.com.br/index.m3u8',
+    'https://redenacionalderadio-stream.ebc.com.br/ebc/redenacionalderadio/playlist.m3u8'
 ];
 export const VOZ_DO_BRASIL_DURATION_SECONDS = 3600;
 
@@ -134,52 +134,126 @@ export const getLocalDateString = (date: Date): string => {
 };
 
 /* ================================
- * BUSCA NA ÁRVORE
+ * CUE POINTS DETECTOR (AUTO-TRIM)
  * ================================ */
-export const findNodeByPath = (path: string, libraryTree: LibraryTree): FileNode | null => {
-    const nPath = normPath(path);
-    if (!nPath) return null;
-
-    const allRootNodes: FileNode[] = [];
-    Object.values(libraryTree).forEach(content => {
-        if (Array.isArray(content)) {
-            allRootNodes.push(...content);
-        } else {
-            Object.values(content).forEach(nodes => allRootNodes.push(...nodes));
+export const detectCuePoints = async (
+    path: string, 
+    audioContext: AudioContext,
+    thresholdDb: number = -40 // Standard threshold for silence
+): Promise<{ cueIn: number; cueOut: number; duration: number }> => {
+    try {
+        // 1. Load the file
+        let url = path;
+        // If path is a file path (not http/https), prepend file:// protocol if missing and we are in Electron
+        if (!path.startsWith('http') && !path.startsWith('file://')) {
+             // Basic check for potential absolute path
+             url = `file://${path}`; 
         }
-    });
-
-    for (const rootNode of allRootNodes) {
-        const rootPath = normPath(rootNode.path);
         
-        // Case 1: The path IS the root node itself.
-        if (nPath === rootPath) {
-            return rootNode;
-        }
-
-        // Case 2: The path is a descendant of this root node.
-        if (nPath.startsWith(rootPath + '/')) {
-            const relativePath = nPath.substring(rootPath.length + 1);
-            const relativeParts = relativePath.split('/').filter(Boolean);
-            
-            let currentNode: FileNode | undefined = rootNode;
-            for (const part of relativeParts) {
-                if (!currentNode || currentNode.type !== 'folder' || !currentNode.children) {
-                    currentNode = undefined;
-                    break;
-                }
-                currentNode = currentNode.children.find(child => normPath(child.name) === normPath(part));
-                if (!currentNode) break;
+        // Use proxy if available in global scope to avoid CORS/File protocol issues in some envs,
+        // but generally fetch('file://') works in Electron renderer if webSecurity is false.
+        // We assume direct fetch works or we fallback.
+        
+        const response = await fetch(url);
+        const arrayBuffer = await response.arrayBuffer();
+        
+        // 2. Decode Audio
+        const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+        
+        // 3. Analyze PCM Data
+        const channelData = audioBuffer.getChannelData(0); // Use first channel (mono/left) for analysis
+        const length = channelData.length;
+        const sampleRate = audioBuffer.sampleRate;
+        
+        // Convert threshold dB to amplitude (0.0 to 1.0)
+        // -40dB is approx 0.01
+        const threshold = Math.pow(10, thresholdDb / 20);
+        
+        // Find Cue In
+        let cueInSample = 0;
+        for (let i = 0; i < length; i++) {
+            if (Math.abs(channelData[i]) > threshold) {
+                cueInSample = i;
+                break;
             }
+        }
+        
+        // Find Cue Out (scan backwards)
+        let cueOutSample = length;
+        for (let i = length - 1; i >= 0; i--) {
+            if (Math.abs(channelData[i]) > threshold) {
+                cueOutSample = i;
+                break;
+            }
+        }
+        
+        // Safety padding (e.g., 0.05s)
+        // Cue In: Go back slightly to not cut the attack
+        // Cue Out: Is already the last audible sample.
+        
+        const cueIn = Math.max(0, (cueInSample / sampleRate) - 0.05); 
+        const cueOut = Math.min(audioBuffer.duration, (cueOutSample / sampleRate) + 0.05);
+        
+        return { cueIn, cueOut, duration: audioBuffer.duration };
+        
+    } catch (error) {
+        console.error("Error detecting cue points:", error);
+        return { cueIn: 0, cueOut: 0, duration: 0 };
+    }
+};
 
-            if (currentNode) {
-                return currentNode;
+
+/* ================================
+ * BUSCA NA ÁRVORE (CORREÇÃO DEFINITIVA)
+ * ================================ */
+
+// Função auxiliar recursiva para buscar em uma lista de nós.
+const findNodeRecursive = (nodes: FileNode[], targetPath: string): FileNode | null => {
+    for (const node of nodes) {
+        // Compara o caminho normalizado do nó atual com o caminho alvo.
+        if (normPath(node.path) === targetPath) {
+            return node;
+        }
+        // Se for uma pasta, busca recursivamente nos filhos.
+        if (node.type === 'folder' && node.children) {
+            const found = findNodeRecursive(node.children, targetPath);
+            if (found) {
+                return found;
+            }
+        }
+    }
+    return null;
+};
+
+// Função principal exportada. Substitui completamente a lógica anterior.
+export const findNodeByPath = (path: string, libraryTree: LibraryTree): FileNode | null => {
+    const normalizedTargetPath = normPath(path);
+    if (!normalizedTargetPath) return null;
+
+    // Itera sobre cada categoria principal na biblioteca.
+    for (const categoryKey in libraryTree) {
+        const categoryContent = libraryTree[categoryKey];
+        
+        if (Array.isArray(categoryContent)) {
+            // Se a categoria for uma lista simples de pastas raiz.
+            const found = findNodeRecursive(categoryContent, normalizedTargetPath);
+            if (found) return found;
+        } else if (categoryContent) {
+            // Se a categoria tiver subcategorias (como 'Músicas').
+            for (const subcategoryKey in categoryContent) {
+                const nodes = (categoryContent as MusicSubcategories)[subcategoryKey];
+                const found = findNodeRecursive(nodes, normalizedTargetPath);
+                if (found) return found;
             }
         }
     }
 
-    return null; // Return null if no match is found after checking all roots.
+    // Se não encontrou em nenhuma categoria, retorna nulo.
+    return null;
 };
+
+// FIX: Add alias export to solve case-sensitivity import error.
+export { findNodeByPath as FindNodeByPath };
 
 
 // Helpers “flexíveis” para o agendador
@@ -251,13 +325,26 @@ export const readBasicAudioMetadata = async (_file: File): Promise<AudioMetadata
   return { title: '', album: '', artist: null } as unknown as AudioMetadata;
 };
 
+// --- NOVO: Função de Normalização para Comparação de Strings ---
+// Remove acentos, caracteres especiais e espaços, retornando apenas letras e números minúsculos.
+// Ex: "Zé Neto & Cristiano" -> "zenetocristiano"
+// Ex: "Ze Neto e Cristiano" -> "zenetocristiano"
+export const normalizeText = (text: string | null | undefined): string => {
+    if (!text) return '';
+    return text
+        .toLowerCase()
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "") // Remove acentos
+        .replace(/[^a-z0-9]/g, ""); // Remove tudo que não for letra ou número
+};
+
 export const getArtistsFromString = (artistString: string | null | undefined): string[] => {
   if (!artistString) return [];
   const cleaned = (artistString ?? '')
     .replace(/\s+feat\.?\s+/gi, ', ')
     .replace(/\s+ft\.?\s+/gi,   ', ')
-    .replace(/\s+&\s+/gi,       ', ')
-    .replace(/\s+\be\b\s+/gi,       ', ') // FIX: Use word boundary to only match standalone "e"
+    .replace(/\s+&\s+/g,       ', ') // Amperstand com espaços
+    .replace(/&/g,       ', ') // Amperstand colado
+    .replace(/\s+\be\b\s+/gi,       ', ') // " e " como conector (cuidado com nomes que terminam em e)
     .replace(/\s+com\s+/gi,     ', ')
     .replace(/\s+vs\.?\s+/gi,   ', ');
   return cleaned.split(',').map(s => s.trim()).filter(Boolean);
@@ -411,7 +498,11 @@ export const checkRepetitionRules = (
         // Artist check
         if (rules.repeatArtistEnabled && candidateArtists.length > 0 && pastTrack.artist) {
             const pastArtists = getArtistsFromString(pastTrack.artist);
-            const commonArtist = candidateArtists.find(cArtist => pastArtists.includes(cArtist));
+            
+            // USE NORMALIZED COMPARISON HERE
+            const pastArtistsNormalized = pastArtists.map(normalizeText);
+            const commonArtist = candidateArtists.find(cArtist => pastArtistsNormalized.includes(normalizeText(cArtist)));
+            
             if (commonArtist && timeSincePlayed < rules.repeatArtistMinutes * 60) {
                 return { violation: 'artist', detail: commonArtist };
             }
@@ -464,4 +555,47 @@ export const libraryTreeToArray = (tree: LibraryTree): FileNode[] => {
     }
   }
   return arr;
+};
+
+// FIX: Add missing buildTreeFromHandle function to process directory handles in the browser.
+export const buildTreeFromHandle = async (
+  dirHandle: FileSystemDirectoryHandle,
+  parentPath: string = ''
+): Promise<{ rootNode: FileNode; filesMap: Map<string, File> }> => {
+  const filesMap = new Map<string, File>();
+  const currentPath = parentPath ? `${parentPath}/${dirHandle.name}` : dirHandle.name;
+
+  const children: FileNode[] = [];
+  for await (const entry of dirHandle.values()) {
+    const entryPath = `${currentPath}/${entry.name}`;
+    if (entry.kind === 'file') {
+      // FIX: Cast entry to FileSystemFileHandle to access the getFile method, as TypeScript may not narrow it from the iterator.
+      const file = await (entry as FileSystemFileHandle).getFile();
+      if (AUDIO_EXTENSIONS.some(ext => entry.name.toLowerCase().endsWith(`.${ext}`))) {
+        const fileNode: FileNode = {
+          name: entry.name,
+          type: 'file',
+          path: entryPath,
+        };
+        children.push(fileNode);
+        filesMap.set(normPath(entryPath), file);
+      }
+    } else if (entry.kind === 'directory') {
+      // FIX: Cast entry to FileSystemDirectoryHandle for the recursive call, as TypeScript may not narrow it from the iterator.
+      const { rootNode: childRoot, filesMap: childFilesMap } = await buildTreeFromHandle(entry as FileSystemDirectoryHandle, currentPath);
+      children.push(childRoot);
+      childFilesMap.forEach((file, path) => filesMap.set(path, file));
+    }
+  }
+
+  children.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true, sensitivity: 'base' }));
+
+  const rootNode: FileNode = {
+    name: dirHandle.name,
+    type: 'folder',
+    path: currentPath,
+    children: children,
+  };
+
+  return { rootNode, filesMap };
 };

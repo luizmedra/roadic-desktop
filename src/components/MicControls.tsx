@@ -1,5 +1,7 @@
+
 import React, { useState, useRef, useEffect } from 'react';
 import { Icon } from './Icon';
+import { VUMeter } from './modals/VUMeter';
 
 // CustomSelect COMPONENT
 interface CustomSelectProps {
@@ -83,6 +85,7 @@ interface MicControlsProps {
     onDuckingChange: (enabled: boolean) => void;
     compressorEnabled: boolean;
     onCompressorChange: (enabled: boolean) => void;
+    analyserNode: AnalyserNode | null;
 }
 
 export const MicControls = ({
@@ -100,6 +103,7 @@ export const MicControls = ({
     onDuckingChange,
     compressorEnabled,
     onCompressorChange,
+    analyserNode,
 }: MicControlsProps) => {
     
     const inputOptions = inputDevices.map(device => ({ value: device.deviceId, label: device.label || `Microfone ${inputDevices.indexOf(device) + 1}` }));
@@ -111,6 +115,17 @@ export const MicControls = ({
                 <span className="mic-air-indicator"></span>
                 {isMicActive ? 'NO AR' : 'OFF AIR'}
             </button>
+            
+            <div className="vu-meter-wrapper">
+                {/* CORREÇÃO: Passar apenas leftAnalyser força o VUMeter a duplicar o sinal (modo Mono), 
+                    garantindo visualização correta sem conflito de leitura dupla do mesmo nó. */}
+                <VUMeter 
+                    leftAnalyser={analyserNode} 
+                    /* rightAnalyser={undefined} */ 
+                    isActive={isMicActive} 
+                />
+            </div>
+
             <div className="mic-device-selectors">
                 <CustomSelect
                     icon="mic"
@@ -129,6 +144,7 @@ export const MicControls = ({
                     ariaLabel="Selecionar saída de áudio"
                 />
             </div>
+
             <div className="mic-options-toggles">
                 <div className="mic-option-toggle">
                     <input type="checkbox" id="mic-ducking" checked={duckingEnabled} onChange={e => onDuckingChange(e.target.checked)} />

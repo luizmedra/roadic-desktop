@@ -1,3 +1,4 @@
+
 import React, { useRef, useEffect } from 'react';
 import { PlaylistItem } from '../types';
 import { Icon } from './Icon';
@@ -146,6 +147,11 @@ export const Playlist = ({
         }
         
         if (item.type === 'event_placeholder') classes += ' placeholder vignette-item';
+
+        // --- NOVO: Nota/Comando ---
+        if (item.type === 'note') {
+            classes += ' note-item';
+        }
         
         // Lógica de interação
         if (dropTargetIndex === index) classes += ' drop-target';
@@ -162,6 +168,7 @@ export const Playlist = ({
         if (item.type === 'commercial') return 'monetization_on';
         if (item.type === 'bloco_comercial_placeholder') return 'shopping_bag';
         if (item.type === 'vignette') return 'campaign';
+        if (item.type === 'note') return 'announcement'; // Ícone para Nota
         return 'play_arrow';
     };
 
@@ -267,9 +274,46 @@ export const Playlist = ({
                                 <span className="track-index">{index + 1}.</span>
                                 <Icon name={getTrackIcon(item)} className="track-play-icon" />
                                 <div className="track-info">
-                                    <div className="track-title">{item.name}</div>
+                                    <div className="track-title">
+                                        {item.name}
+                                        {/* TAGS RENDERED HERE */}
+                                        {item.tags && item.tags.length > 0 && (
+                                            <span style={{ marginLeft: '8px', display: 'inline-flex', gap: '4px', verticalAlign: 'middle' }}>
+                                                {item.tags.map(tag => (
+                                                    <span key={tag.id} style={{ 
+                                                        fontSize: '9px', 
+                                                        backgroundColor: tag.color, 
+                                                        color: 'white', // Assumindo texto claro para contraste
+                                                        padding: '1px 5px', 
+                                                        borderRadius: '8px', 
+                                                        fontWeight: 'bold',
+                                                        textShadow: '0 1px 1px rgba(0,0,0,0.3)'
+                                                    }}>
+                                                        {tag.name}
+                                                    </span>
+                                                ))}
+                                            </span>
+                                        )}
+                                        {item.cueStatus === 'done' && (
+                                            <span title="Pontos de Cue (Trim/Next) detectados" style={{
+                                                fontSize: '9px', 
+                                                backgroundColor: 'var(--accent-green)', 
+                                                color: 'white', 
+                                                padding: '1px 4px', 
+                                                borderRadius: '4px', 
+                                                marginLeft: '6px',
+                                                fontWeight: 'bold',
+                                                verticalAlign: 'middle'
+                                            }}>CUE</span>
+                                        )}
+                                    </div>
                                 </div>
-                                <span className="track-duration">{item.isSnippet ? `~${formatDuration(item.snippetPlayDuration || 0)}` : item.formattedDuration}</span>
+                                <span className="track-duration">
+                                    {item.type === 'note' 
+                                        ? 'PAUSA' 
+                                        : (item.isSnippet ? `~${formatDuration(item.snippetPlayDuration || 0)}` : item.formattedDuration)
+                                    }
+                                </span>
                             </li>
                         ))}
                     </ol>
